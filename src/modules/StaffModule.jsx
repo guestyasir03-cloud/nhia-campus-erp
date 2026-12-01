@@ -108,28 +108,34 @@ export default function StaffModule({ onBack }) {
   }
 
   
-  // One-Click Bulk Toggle (Selected Class OR All Classes) — Instant, Zero Lag
+  // One-Click Bulk Toggle (Selected Class OR All Classes) — Verified Save
   async function bulkToggleExam(field, value, allClasses = false) {
     if (!allClasses && !subClass) return;
     if (allClasses) {
       if (!window.confirm(`Turn ${value ? 'ON' : 'OFF'} for ALL classes?`)) return;
       setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('subject_assignments')
         .update({ [field]: value })
-        .neq('subject_name', '___NONE___');
+        .not('id', 'is', null)
+        .select('id');
       if (error) {
         alert('Bulk update error: ' + error.message);
       } else {
-        alert(`Done! Turned ${value ? 'ON' : 'OFF'} for ALL classes.`);
+        alert(`Saved! ${data?.length || 0} subjects updated across ALL classes.`);
       }
     } else {
       setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('subject_assignments')
         .update({ [field]: value })
-        .eq('class_name', subClass);
-      if (error) alert('Class update error: ' + error.message);
+        .eq('class_name', subClass)
+        .select('id');
+      if (error) {
+        alert('Class update error: ' + error.message);
+      } else if (!data || data.length === 0) {
+        alert('0 rows updated! Please check Supabase RLS.');
+      }
     }
   }
 
