@@ -10,7 +10,37 @@ export default function ExamsModule({ onBack, user }) {
   const [assignments, setAssignments] = useState([]);
   const [selectedAssignment, setSelectedAssignment] = useState('');
   const [activeConfig, setActiveConfig] = useState(null); // { has_w1_w4, has_midterm, has_hifz }
-  const [examMode, setExamMode] = useState('w1_w4'); // 'w1_w4' | 'midterm' | 'hifz'
+  const [examMode, setExamMode] = useState('w1_w4');
+  const [examMaxMarks, setExamMaxMarks] = useState({ w1_w4: 30, midterm: 30, hifz: 100 });
+  const [savingMax, setSavingMax] = useState(false);
+
+  useEffect(() => {
+    supabase.from('app_settings').select('value').eq('key', 'exam_max_marks').maybeSingle().then(({ data }) => {
+      if (data?.value) {
+        try {
+          const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+          setExamMaxMarks(prev => ({
+            w1_w4: Number(parsed.w1_w4) || prev.w1_w4,
+            midterm: Number(parsed.midterm) || prev.midterm,
+            hifz: Number(parsed.hifz) || prev.hifz
+          }));
+        } catch {}
+      }
+    });
+  }, []);
+
+  async function saveExamMaxMarks() {
+    setSavingMax(true);
+    const payload = {
+      w1_w4: Math.max(1, Number(examMaxMarks.w1_w4) || 30),
+      midterm: Math.max(1, Number(examMaxMarks.midterm) || 30),
+      hifz: Math.max(1, Number(examMaxMarks.hifz) || 100)
+    };
+    setExamMaxMarks(payload);
+    await supabase.from('app_settings').upsert({ key: 'exam_max_marks', value: JSON.stringify(payload) }, { onConflict: 'key' });
+    setSavingMax(false);
+    alert('Exam max marks saved!');
+  } // 'w1_w4' | 'midterm' | 'hifz'
   const [selectedClass, setSelectedClass] = useState('');
 
   const [subject, setSubject] = useState('');
@@ -242,7 +272,7 @@ export default function ExamsModule({ onBack, user }) {
         const w3 = m.w3 === '' ? null : Number(m.w3);
         const w4 = m.w4 === '' ? null : Number(m.w4);
         const tot = (w1 || 0) + (w2 || 0) + (w3 || 0) + (w4 || 0);
-        const finalMark = Number(((tot / 100) * 30).toFixed(2));
+        const finalMark = Number(((tot / 100) * examMaxMarks.w1_w4).toFixed(2));
         rows.push({
           adm_no: s.adm_no,
           class_name: selectedClass,
@@ -281,8 +311,9 @@ export default function ExamsModule({ onBack, user }) {
     const subjects = [...new Set((mkData || []).map(m => m.subject))].sort();
     let maxFinal = 0;
     subjects.forEach(sub => {
-      const isSingle = sub.toUpperCase().includes('HIFZ') || sub.toUpperCase().includes('MIDTERM');
-      maxFinal += isSingle ? 100 : 30;
+      const isHifzSub = sub.toUpperCase().includes('HIFZ');
+      const isMidSub = sub.toUpperCase().includes('MIDTERM');
+      maxFinal += isHifzSub ? examMaxMarks.hifz : isMidSub ? examMaxMarks.midterm : examMaxMarks.w1_w4;
     });
 
     const rows = (stData || []).map(s => {
@@ -361,7 +392,7 @@ export default function ExamsModule({ onBack, user }) {
       const isHifz = subName.toUpperCase().includes('HIFZ');
       const isMid = subName.toUpperCase().includes('MIDTERM');
       const isSingle = isHifz || isMid;
-      const maxM = isSingle ? 100 : 30;
+      const maxM = isHifz ? examMaxMarks.hifz : isMid ? examMaxMarks.midterm : examMaxMarks.w1_w4;
       const passM = isSingle ? 40 : 12;
       totalMax += maxM;
 
@@ -476,8 +507,8 @@ const handleEnterDown = (e) => {
   const enabledModes = activeConfig
     ? [
         ...(activeConfig.has_w1_w4 ? [{ id: 'w1_w4', label: 'W1–W4 (CCE)' }] : []),
-        ...(activeConfig.has_midterm ? [{ id: 'midterm', label: 'Midterm (100)' }] : []),
-        ...(activeConfig.has_hifz ? [{ id: 'hifz', label: 'Hifz / Viva (100)' }] : [])
+        ...(activeConfig.has_midterm ? [{ id: 'midterm', label: `Midterm (${examMaxMarks.midterm})` }] : []),
+        ...(activeConfig.has_hifz ? [{ id: 'hifz', label: `Hifz / Viva (${examMaxMarks.hifz})` }] : [])
       ]
     : [];
 
@@ -536,6 +567,28 @@ const handleEnterDown = (e) => {
                     {a.class_name} - {a.subject_name}{isAdmin && a.staff_name ? ` (${a.staff_name})` : ''}
                   </option>
                 ))}
+          {String(user?.role || '').toLowerCase() === 'admin' && (
+            <div style={{ marginTop: 16, background: '#fff', padding: 16, borderRadius: 14, border: '1px solid #e2e8f0' }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a', marginBottom: 10 }}>⚙️ Exam Max Marks (Out of) — Admin</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>CCE (W1–W4)</label>
+                  <input type="number" min="1" value={examMaxMarks.w1_w4} onChange={e => setExamMaxMarks(p => ({ ...p, w1_w4: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Midterm</label>
+                  <input type="number" min="1" value={examMaxMarks.midterm} onChange={e => setExamMaxMarks(p => ({ ...p, midterm: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Hifz / Viva</label>
+                  <input type="number" min="1" value={examMaxMarks.hifz} onChange={e => setExamMaxMarks(p => ({ ...p, hifz: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+                </div>
+              </div>
+              <button onClick={saveExamMaxMarks} disabled={savingMax} style={{ marginTop: 12, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 16px', fontWeight: 700, fontSize: 13, cursor: 'pointer', width: '100%' }}>
+                {savingMax ? 'Saving...' : 'Save Max Marks'}
+              </button>
+            </div>
+          )}
               </select>
             ) : (
               <div style={{ fontSize: 13, color: '#94a3b8', padding: '6px 0' }}>
