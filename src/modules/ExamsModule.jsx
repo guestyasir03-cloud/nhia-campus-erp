@@ -185,7 +185,7 @@ export default function ExamsModule({ onBack, user }) {
       setActiveConfig(found);
 
       // Pick first enabled mode automatically
-      const defaultMode = found.has_w1_w4 !== false
+      const defaultMode = found.has_w1_w4 === true
   ? 'w1_w4'
   : found.has_midterm
   ? 'midterm'
@@ -665,7 +665,13 @@ const handleEnterDown = (e) => {
 
           {loading && <p style={{ textAlign: 'center', color: '#64748b', fontSize: 13 }}>ലോഡ് ചെയ്യുന്നു...</p>}
 
-          {students.length > 0 && !loading && (
+          {activeConfig && enabledModes.length === 0 && !loading && (
+            <div style={{ background: '#fff', padding: 20, borderRadius: 14, border: '1px solid #fecaca', color: '#b91c1c', textAlign: 'center', fontWeight: 700, fontSize: 13 }}>
+              Admin ee subject-inu nilavil exams onnum ON cheythittilla.
+            </div>
+          )}
+
+          {students.length > 0 && !loading && (!activeConfig || enabledModes.length > 0) && (
             <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
               <div style={{ padding: '10px 14px', background: '#eef2ff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#2e44d2' }}>
