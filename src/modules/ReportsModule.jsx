@@ -5,6 +5,39 @@ import { supabase } from '../lib/supabase';
 import { exportReportPDF, exportReportJPEG } from '../lib/exportReport';
 
 export default function ReportsModule({ onBack }) {
+  const [examMaxMarks, setExamMaxMarks] = useState({ w1_w4: 30, midterm: 30, hifz: 100, half_yearly: 70, annual: 70 });
+
+  useEffect(() => {
+    supabase.from('app_settings').select('value').eq('key', 'exam_max_marks').maybeSingle().then(({ data }) => {
+      if (data?.value) {
+        try {
+          const p = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+          setExamMaxMarks(prev => ({
+            w1_w4: Number(p.w1_w4) || prev.w1_w4,
+            midterm: Number(p.midterm) || prev.midterm,
+            hifz: Number(p.hifz) || prev.hifz,
+            half_yearly: Number(p.half_yearly) || prev.half_yearly,
+            annual: Number(p.annual) || prev.annual
+          }));
+        } catch {}
+      }
+    });
+  }, []);
+
+  const isSingleExam = (s) => {
+    const u = String(s || '').toUpperCase();
+    return u.includes('HIFZ') || u.includes('MIDTERM') || u.includes('HALF YEARLY') || u.includes('ANNUAL');
+  };
+
+  const getSubMax = (s, useRaw = false) => {
+    const u = String(s || '').toUpperCase();
+    if (u.includes('HIFZ')) return examMaxMarks.hifz;
+    if (u.includes('MIDTERM')) return examMaxMarks.midterm;
+    if (u.includes('HALF YEARLY')) return examMaxMarks.half_yearly;
+    if (u.includes('ANNUAL')) return examMaxMarks.annual;
+    return useRaw ? 100 : examMaxMarks.w1_w4;
+  };
+
   const [tab, setTab] = useState('class'); // performance | class | pending
   const [loading, setLoading] = useState(false);
 
@@ -94,8 +127,7 @@ export default function ReportsModule({ onBack }) {
     Object.keys(classSubjects).forEach(cls => {
       let maxM = 0;
       classSubjects[cls].forEach(sub => {
-        const isHifz = sub.toUpperCase().includes('HIFZ') || sub.toUpperCase().includes('MIDTERM');
-        maxM += isHifz ? 100 : 30;
+        maxM += getSubMax(sub);
       });
       classMaxMap[cls] = maxM || 100;
     });
@@ -173,8 +205,7 @@ export default function ReportsModule({ onBack }) {
     let maxFinal = 0;
     let maxRaw = 0;
     subjects.forEach(sub => {
-      const isHifz = sub.toUpperCase().includes('HIFZ') || sub.toUpperCase().includes('MIDTERM');
-      maxFinal += isHifz ? 100 : 30;
+      maxFinal += getSubMax(sub);
       maxRaw += 100;
     });
 
@@ -272,7 +303,7 @@ export default function ReportsModule({ onBack }) {
         const totalSt = classCount[a.class_name] || 0;
         const key = `${a.class_name}__${String(a.subject_name).trim().toLowerCase()}`;
         const wc = workCounts[key] || { w1: 0, w2: 0, w3: 0, w4: 0, total: 0 };
-        const isHifz = a.subject_name.toUpperCase().includes('HIFZ') || a.subject_name.toUpperCase().includes('MIDTERM');
+        const isHifz = isSingleExam(a.subject_name);
 
         const hasPending = isHifz
           ? wc.total < totalSt
@@ -390,7 +421,7 @@ export default function ReportsModule({ onBack }) {
                     onClick={() => setMarkScale('30')}
                     style={{ flex: 1, padding: '8px', borderRadius: 8, border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer', background: markScale === '30' ? '#2563eb' : 'transparent', color: markScale === '30' ? '#fff' : '#475569' }}
                   >
-                    CCE Mark List (Out of 30)
+                    CCE Mark List (Out of {examMaxMarks.w1_w4})
                   </button>
                   <button
                     onClick={() => setMarkScale('100')}
@@ -423,7 +454,7 @@ export default function ReportsModule({ onBack }) {
                         <th style={{ padding: 7, border: '1px solid #334155', textAlign: 'left' }}>Student Name</th>
                         {classReport.subjects.map(sub => (
                           <th key={sub} style={{ padding: 7, border: '1px solid #334155' }}>
-                            {sub} ({markScale === '30' && !sub.toUpperCase().includes('HIFZ') && !sub.toUpperCase().includes('MIDTERM') ? '30' : '100'})
+                            {sub} ({getSubMax(sub, markScale !== '30')})
                           </th>
                         ))}
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Total ({markScale === '30' ? classReport.maxFinal : classReport.maxRaw})</th>
