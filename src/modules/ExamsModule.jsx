@@ -537,6 +537,28 @@ const handleEnterDown = (e) => {
             );
           })}
         </div>
+        {String(user?.role || '').toLowerCase() === 'admin' && (
+          <div style={{ marginTop: 16, background: '#fff', padding: 16, borderRadius: 14, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a', marginBottom: 10 }}>⚙️ Exam Max Marks (Out of) — Admin</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>CCE (W1–W4)</label>
+                <input type="number" min="1" value={examMaxMarks.w1_w4} onChange={e => setExamMaxMarks(p => ({ ...p, w1_w4: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Midterm</label>
+                <input type="number" min="1" value={examMaxMarks.midterm} onChange={e => setExamMaxMarks(p => ({ ...p, midterm: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Hifz / Viva</label>
+                <input type="number" min="1" value={examMaxMarks.hifz} onChange={e => setExamMaxMarks(p => ({ ...p, hifz: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+              </div>
+            </div>
+            <button onClick={saveExamMaxMarks} disabled={savingMax} style={{ marginTop: 12, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 16px', fontWeight: 700, fontSize: 13, cursor: 'pointer', width: '100%' }}>
+              {savingMax ? 'Saving...' : 'Save Max Marks'}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -567,28 +589,6 @@ const handleEnterDown = (e) => {
                     {a.class_name} - {a.subject_name}{isAdmin && a.staff_name ? ` (${a.staff_name})` : ''}
                   </option>
                 ))}
-          {String(user?.role || '').toLowerCase() === 'admin' && (
-            <div style={{ marginTop: 16, background: '#fff', padding: 16, borderRadius: 14, border: '1px solid #e2e8f0' }}>
-              <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a', marginBottom: 10 }}>⚙️ Exam Max Marks (Out of) — Admin</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>CCE (W1–W4)</label>
-                  <input type="number" min="1" value={examMaxMarks.w1_w4} onChange={e => setExamMaxMarks(p => ({ ...p, w1_w4: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Midterm</label>
-                  <input type="number" min="1" value={examMaxMarks.midterm} onChange={e => setExamMaxMarks(p => ({ ...p, midterm: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
-                </div>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Hifz / Viva</label>
-                  <input type="number" min="1" value={examMaxMarks.hifz} onChange={e => setExamMaxMarks(p => ({ ...p, hifz: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
-                </div>
-              </div>
-              <button onClick={saveExamMaxMarks} disabled={savingMax} style={{ marginTop: 12, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 16px', fontWeight: 700, fontSize: 13, cursor: 'pointer', width: '100%' }}>
-                {savingMax ? 'Saving...' : 'Save Max Marks'}
-              </button>
-            </div>
-          )}
               </select>
             ) : (
               <div style={{ fontSize: 13, color: '#94a3b8', padding: '6px 0' }}>
