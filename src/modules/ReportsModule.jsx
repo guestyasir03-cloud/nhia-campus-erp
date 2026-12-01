@@ -207,7 +207,16 @@ export default function ReportsModule({ onBack }) {
 
     const subSet = new Set();
     (asgData || []).forEach(a => {
-      if (a.subject_name && a.subject_name !== 'EMPTY') subSet.add(a.subject_name.trim());
+      if (a.subject_name && a.subject_name !== 'EMPTY') {
+        const base = a.subject_name.trim();
+        subSet.add(base);
+        const up = base.toUpperCase();
+        if (!up.includes('HIFZ') && !up.includes('MIDTERM') && !up.includes('HALF YEARLY') && !up.includes('ANNUAL')) {
+          subSet.add(`${base} (Midterm)`);
+          subSet.add(`${base} (Half Yearly)`);
+          subSet.add(`${base} (Annual)`);
+        }
+      }
     });
     (mkData || []).forEach(m => {
       if (m.subject) subSet.add(m.subject.trim());
