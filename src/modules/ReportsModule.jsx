@@ -17,7 +17,7 @@ export default function ReportsModule({ onBack }) {
     if (examTypeFilter === 'HIFZ') return u.includes('HIFZ');
     return !u.includes('MIDTERM') && !u.includes('HALF YEARLY') && !u.includes('ANNUAL') && !u.includes('HIFZ');
   };
-  const filteredSubjects = (classReport?.subjects || []).filter(matchesExamFilter);
+  const getFilteredSubjects = () => (classReport?.subjects || []).filter(matchesExamFilter);
 
   useEffect(() => {
     supabase.from('app_settings').select('value').eq('key', 'exam_max_marks').maybeSingle().then(({ data }) => {
@@ -449,7 +449,7 @@ export default function ReportsModule({ onBack }) {
                   style={{ flex: 1, padding: 10, borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 700, fontSize: 12 }}
                 >
                   <option value="ALL">📊 All Subjects (Consolidated Report)</option>
-                  {filteredSubjects.map(sub => (
+                  {getFilteredSubjects().map(sub => (
                     <option key={sub} value={sub}>📝 {sub} — Detailed (W1, W2, W3, W4 & Out of 30)</option>
                   ))}
                 </select>
@@ -493,7 +493,7 @@ export default function ReportsModule({ onBack }) {
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Roll</th>
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Adm No</th>
                         <th style={{ padding: 7, border: '1px solid #334155', textAlign: 'left' }}>Student Name</th>
-                        {filteredSubjects.map(sub => (
+                        {getFilteredSubjects().map(sub => (
                           <th key={sub} style={{ padding: 7, border: '1px solid #334155' }}>
                             {sub} ({getSubMax(sub, markScale !== '30')})
                           </th>
@@ -512,7 +512,7 @@ export default function ReportsModule({ onBack }) {
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', color: '#64748b' }}>{r.roll}</td>
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', color: '#475569' }}>{r.adm_no}</td>
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', textAlign: 'left', fontWeight: 700 }}>{r.name}</td>
-                            {filteredSubjects.map(sub => {
+                            {getFilteredSubjects().map(sub => {
                               const val = mapToUse[sub];
                               return (
                                 <td key={sub} style={{ padding: 7, border: '1px solid #e2e8f0' }}>
@@ -574,11 +574,11 @@ export default function ReportsModule({ onBack }) {
                   if (selectedSubject === 'ALL') {
                     downloadCSV(
                       `Class_${classReport.className}_OutOf${markScale}.csv`,
-                      ['Roll No', 'Adm No', 'Student Name', ...filteredSubjects, `Total (${markScale === '30' ? classReport.maxFinal : classReport.maxRaw})`, '%', 'Rank'],
+                      ['Roll No', 'Adm No', 'Student Name', ...getFilteredSubjects(), `Total (${markScale === '30' ? classReport.maxFinal : classReport.maxRaw})`, '%', 'Rank'],
                       classReport.rows.map(r => {
                         const mapToUse = markScale === '30' ? r.subMap30 : r.subMap100;
                         const totToUse = markScale === '30' ? r.finalTotal : r.rawTotal;
-                        return [r.roll, r.adm_no, r.name, ...filteredSubjects.map(sub => mapToUse[sub] ?? 'Pending'), totToUse, `${r.perc}%`, r.rank];
+                        return [r.roll, r.adm_no, r.name, ...getFilteredSubjects().map(sub => mapToUse[sub] ?? 'Pending'), totToUse, `${r.perc}%`, r.rank];
                       })
                     );
                   } else {
