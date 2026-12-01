@@ -114,10 +114,22 @@ export default function StaffModule({ onBack }) {
     if (allClasses) {
       if (!window.confirm(`Turn ${value ? 'ON' : 'OFF'} for ALL classes?`)) return;
       setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
-      await supabase.from('teacher_assignments').update({ [field]: value }).not('id', 'is', null);
+      const { error } = await supabase
+        .from('teacher_assignments')
+        .update({ [field]: value })
+        .neq('subject_name', '___NONE___');
+      if (error) {
+        alert('Bulk update error: ' + error.message);
+      } else {
+        alert(`Done! Turned ${value ? 'ON' : 'OFF'} for ALL classes.`);
+      }
     } else {
-      setClassSubjects(prev => prev.map(item => item.class_name === subClass ? { ...item, [field]: value } : item));
-      await supabase.from('teacher_assignments').update({ [field]: value }).eq('class_name', subClass);
+      setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
+      const { error } = await supabase
+        .from('teacher_assignments')
+        .update({ [field]: value })
+        .eq('class_name', subClass);
+      if (error) alert('Class update error: ' + error.message);
     }
   }
 
