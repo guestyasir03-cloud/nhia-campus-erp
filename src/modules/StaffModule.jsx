@@ -108,11 +108,17 @@ export default function StaffModule({ onBack }) {
   }
 
   
-  // One-Click Bulk Toggle (ON ALL / OFF ALL) for selected class — Instant, Zero Lag
-  async function bulkToggleExam(field, value) {
-    if (!subClass) return;
-    setClassSubjects(prev => prev.map(item => item.class_name === subClass ? { ...item, [field]: value } : item));
-    await supabase.from('teacher_assignments').update({ [field]: value }).eq('class_name', subClass);
+  // One-Click Bulk Toggle (Selected Class OR All Classes) — Instant, Zero Lag
+  async function bulkToggleExam(field, value, allClasses = false) {
+    if (!allClasses && !subClass) return;
+    if (allClasses) {
+      if (!window.confirm(`Turn ${value ? 'ON' : 'OFF'} for ALL classes?`)) return;
+      setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
+      await supabase.from('teacher_assignments').update({ [field]: value }).not('id', 'is', null);
+    } else {
+      setClassSubjects(prev => prev.map(item => item.class_name === subClass ? { ...item, [field]: value } : item));
+      await supabase.from('teacher_assignments').update({ [field]: value }).eq('class_name', subClass);
+    }
   }
 
   // Optimistic Toggle for W1-W4 / Midterm / Hifz (Instant, Zero Lag)
