@@ -6,6 +6,18 @@ import { exportReportPDF, exportReportJPEG } from '../lib/exportReport';
 
 export default function ReportsModule({ onBack }) {
   const [examMaxMarks, setExamMaxMarks] = useState({ w1_w4: 30, midterm: 30, hifz: 100, half_yearly: 70, annual: 70 });
+  const [examTypeFilter, setExamTypeFilter] = useState('CCE');
+
+  const matchesExamFilter = (sub) => {
+    const u = String(sub || '').toUpperCase();
+    if (examTypeFilter === 'ALL') return true;
+    if (examTypeFilter === 'MIDTERM') return u.includes('MIDTERM');
+    if (examTypeFilter === 'HALF_YEARLY') return u.includes('HALF YEARLY');
+    if (examTypeFilter === 'ANNUAL') return u.includes('ANNUAL');
+    if (examTypeFilter === 'HIFZ') return u.includes('HIFZ');
+    return !u.includes('MIDTERM') && !u.includes('HALF YEARLY') && !u.includes('ANNUAL') && !u.includes('HIFZ');
+  };
+  const filteredSubjects = (classReport?.subjects || []).filter(matchesExamFilter);
 
   useEffect(() => {
     supabase.from('app_settings').select('value').eq('key', 'exam_max_marks').maybeSingle().then(({ data }) => {
@@ -400,6 +412,35 @@ export default function ReportsModule({ onBack }) {
 
           {classReport && (
             <>
+              {/* Exam Type Filter Buttons */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {[
+                  { id: 'CCE', label: 'CCE (W1–W4)' },
+                  { id: 'MIDTERM', label: 'Midterm' },
+                  { id: 'HALF_YEARLY', label: 'Half Yearly' },
+                  { id: 'ANNUAL', label: 'Annual' },
+                  { id: 'HIFZ', label: 'Hifz / Viva' },
+                  { id: 'ALL', label: 'All Exams' }
+                ].map(ef => (
+                  <button
+                    key={ef.id}
+                    onClick={() => { setExamTypeFilter(ef.id); setSelectedSubject('ALL'); }}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: 9,
+                      border: examTypeFilter === ef.id ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                      background: examTypeFilter === ef.id ? '#2563eb' : '#fff',
+                      color: examTypeFilter === ef.id ? '#fff' : '#334155',
+                      fontWeight: 700,
+                      fontSize: 11,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {ef.label}
+                  </button>
+                ))}
+              </div>
+
               {/* Subject Filter Dropdown */}
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <select
@@ -408,7 +449,7 @@ export default function ReportsModule({ onBack }) {
                   style={{ flex: 1, padding: 10, borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 700, fontSize: 12 }}
                 >
                   <option value="ALL">📊 All Subjects (Consolidated Report)</option>
-                  {classReport.subjects.map(sub => (
+                  {filteredSubjects.map(sub => (
                     <option key={sub} value={sub}>📝 {sub} — Detailed (W1, W2, W3, W4 & Out of 30)</option>
                   ))}
                 </select>
@@ -436,7 +477,7 @@ export default function ReportsModule({ onBack }) {
               <div id="nhia-class-report" style={{ background: '#fff', borderRadius: 14, border: '1px solid #cbd5e1', padding: 14, overflowX: 'auto' }}>
                 <div style={{ textAlign: 'center', marginBottom: 12, borderBottom: '2px solid #1e293b', paddingBottom: 8 }}>
                   <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>
-                    NOORUL HIDAYA ISLAMIC ACADEMY — {selectedSubject === 'ALL' ? 'CCE MARK LIST' : `${selectedSubject} MARK SHEET`}
+                    NOORUL HIDAYA ISLAMIC ACADEMY — {selectedSubject === 'ALL' ? (examTypeFilter === 'ALL' ? 'CONSOLIDATED MARK LIST' : examTypeFilter === 'HALF_YEARLY' ? 'HALF YEARLY MARK LIST' : `${examTypeFilter} MARK LIST`) : `${selectedSubject} MARK SHEET`}
                   </div>
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#2563eb', marginTop: 2 }}>
                     Class: {classReport.className} • {selectedSubject === 'ALL'
@@ -452,7 +493,7 @@ export default function ReportsModule({ onBack }) {
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Roll</th>
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Adm No</th>
                         <th style={{ padding: 7, border: '1px solid #334155', textAlign: 'left' }}>Student Name</th>
-                        {classReport.subjects.map(sub => (
+                        {filteredSubjects.map(sub => (
                           <th key={sub} style={{ padding: 7, border: '1px solid #334155' }}>
                             {sub} ({getSubMax(sub, markScale !== '30')})
                           </th>
@@ -471,7 +512,7 @@ export default function ReportsModule({ onBack }) {
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', color: '#64748b' }}>{r.roll}</td>
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', color: '#475569' }}>{r.adm_no}</td>
                             <td style={{ padding: 7, border: '1px solid #e2e8f0', textAlign: 'left', fontWeight: 700 }}>{r.name}</td>
-                            {classReport.subjects.map(sub => {
+                            {filteredSubjects.map(sub => {
                               const val = mapToUse[sub];
                               return (
                                 <td key={sub} style={{ padding: 7, border: '1px solid #e2e8f0' }}>
@@ -533,11 +574,11 @@ export default function ReportsModule({ onBack }) {
                   if (selectedSubject === 'ALL') {
                     downloadCSV(
                       `Class_${classReport.className}_OutOf${markScale}.csv`,
-                      ['Roll No', 'Adm No', 'Student Name', ...classReport.subjects, `Total (${markScale === '30' ? classReport.maxFinal : classReport.maxRaw})`, '%', 'Rank'],
+                      ['Roll No', 'Adm No', 'Student Name', ...filteredSubjects, `Total (${markScale === '30' ? classReport.maxFinal : classReport.maxRaw})`, '%', 'Rank'],
                       classReport.rows.map(r => {
                         const mapToUse = markScale === '30' ? r.subMap30 : r.subMap100;
                         const totToUse = markScale === '30' ? r.finalTotal : r.rawTotal;
-                        return [r.roll, r.adm_no, r.name, ...classReport.subjects.map(sub => mapToUse[sub] ?? 'Pending'), totToUse, `${r.perc}%`, r.rank];
+                        return [r.roll, r.adm_no, r.name, ...filteredSubjects.map(sub => mapToUse[sub] ?? 'Pending'), totToUse, `${r.perc}%`, r.rank];
                       })
                     );
                   } else {
