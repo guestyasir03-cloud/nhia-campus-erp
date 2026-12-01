@@ -710,7 +710,7 @@ const handleEnterDown = (e) => {
                     <tr>
                       <th style={{ padding: 10, textAlign: 'left' }}>Student</th>
                       {isSingleMarkMode ? (
-                        <th style={{ padding: 10 }}>Mark (100)</th>
+                        <th style={{ padding: 10 }}>Mark ({examMode === 'hifz' ? examMaxMarks.hifz : examMaxMarks.midterm})</th>
                       ) : (
                         <>
                           <th style={{ padding: 8 }}>W1(15)</th>
