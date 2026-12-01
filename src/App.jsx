@@ -735,7 +735,7 @@ export default function App() {
                 <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Present today</div>
               </div>
             </div>
-            {user?.role === 'teacher' && <TeacherCurrentWeekCard user={user} onOpenSyllabus={() => setActiveModule('syllabus')} />}
+            {['teacher', 'principal'].includes(String(user?.role || '').toLowerCase()) && <TeacherCurrentWeekCard user={user} onOpenSyllabus={() => setActiveModule('syllabus')} />}
 
 
 
