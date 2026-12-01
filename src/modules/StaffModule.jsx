@@ -115,7 +115,7 @@ export default function StaffModule({ onBack }) {
       if (!window.confirm(`Turn ${value ? 'ON' : 'OFF'} for ALL classes?`)) return;
       setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
       const { error } = await supabase
-        .from('teacher_assignments')
+        .from('subject_assignments')
         .update({ [field]: value })
         .neq('subject_name', '___NONE___');
       if (error) {
@@ -126,7 +126,7 @@ export default function StaffModule({ onBack }) {
     } else {
       setClassSubjects(prev => prev.map(item => ({ ...item, [field]: value })));
       const { error } = await supabase
-        .from('teacher_assignments')
+        .from('subject_assignments')
         .update({ [field]: value })
         .eq('class_name', subClass);
       if (error) alert('Class update error: ' + error.message);
