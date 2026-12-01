@@ -125,7 +125,7 @@ export default function ExamsModule({ onBack, user }) {
     const { data, error } = await supabase
       .from('subject_assignments')
       .select('*')
-      .or('has_w1_w4.eq.true,has_midterm.eq.true,has_hifz.eq.true')
+      .or('has_w1_w4.eq.true,has_midterm.eq.true,has_hifz.eq.true,has_half_yearly.eq.true,has_annual.eq.true')
       .order('class_name')
       .order('subject_name');
 
@@ -191,6 +191,10 @@ export default function ExamsModule({ onBack, user }) {
   ? 'midterm'
   : found.has_hifz
   ? 'hifz'
+  : found.has_half_yearly
+  ? 'half_yearly'
+  : found.has_annual
+  ? 'annual'
   : 'w1_w4';
 
       setExamMode(defaultMode);
@@ -375,7 +379,7 @@ export default function ExamsModule({ onBack, user }) {
       .from('subject_assignments')
       .select('subject_name')
       .eq('class_name', st.class_name)
-      .or('has_w1_w4.eq.true,has_midterm.eq.true,has_hifz.eq.true');
+      .or('has_w1_w4.eq.true,has_midterm.eq.true,has_hifz.eq.true,has_half_yearly.eq.true,has_annual.eq.true');
 
     setLoading(false);
 
@@ -520,8 +524,8 @@ const handleEnterDown = (e) => {
         ...(activeConfig.has_w1_w4 ? [{ id: 'w1_w4', label: 'W1–W4 (CCE)' }] : []),
         ...(activeConfig.has_midterm ? [{ id: 'midterm', label: `Midterm (${examMaxMarks.midterm})` }] : []),
         ...(activeConfig.has_hifz ? [{ id: 'hifz', label: `Hifz / Viva (${examMaxMarks.hifz})` }] : []),
-        { id: 'half_yearly', label: `Half Yearly (${examMaxMarks.half_yearly})` },
-        { id: 'annual', label: `Annual (${examMaxMarks.annual})` }
+        ...(activeConfig.has_half_yearly ? [{ id: 'half_yearly', label: `Half Yearly (${examMaxMarks.half_yearly})` }] : []),
+        ...(activeConfig.has_annual ? [{ id: 'annual', label: `Annual (${examMaxMarks.annual})` }] : [])
       ]
     : [];
 

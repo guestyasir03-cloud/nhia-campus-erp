@@ -27,6 +27,8 @@ export default function StaffModule({ onBack }) {
   const [newW1W4, setNewW1W4] = useState(true);
   const [newMidterm, setNewMidterm] = useState(true);
   const [newHifz, setNewHifz] = useState(false);
+  const [newHalfYearly, setNewHalfYearly] = useState(false);
+  const [newAnnual, setNewAnnual] = useState(false);
 
   // Add Staff State
   const [newId, setNewId] = useState('');
@@ -88,7 +90,9 @@ export default function StaffModule({ onBack }) {
         staff_name: staffObj ? staffObj.name : null,
         has_w1_w4: newW1W4,
         has_midterm: newMidterm,
-        has_hifz: newHifz
+        has_hifz: newHifz,
+        has_half_yearly: newHalfYearly,
+        has_annual: newAnnual
       },
       { onConflict: 'class_name,subject_name' }
     );
@@ -101,6 +105,14 @@ export default function StaffModule({ onBack }) {
       setNewSubName('');
       loadClassSubjects(subClass);
     }
+  }
+
+  
+  // One-Click Bulk Toggle (ON ALL / OFF ALL) for selected class — Instant, Zero Lag
+  async function bulkToggleExam(field, value) {
+    if (!subClass) return;
+    setClassSubjects(prev => prev.map(item => item.class_name === subClass ? { ...item, [field]: value } : item));
+    await supabase.from('teacher_assignments').update({ [field]: value }).eq('class_name', subClass);
   }
 
   // Optimistic Toggle for W1-W4 / Midterm / Hifz (Instant, Zero Lag)
@@ -390,7 +402,9 @@ export default function StaffModule({ onBack }) {
                   {[
                     { label: 'W1–W4', val: newW1W4, set: setNewW1W4 },
                     { label: 'Midterm', val: newMidterm, set: setNewMidterm },
-                    { label: 'Hifz / Viva', val: newHifz, set: setNewHifz }
+                    { label: 'Hifz / Viva', val: newHifz, set: setNewHifz },
+                    { label: 'Half Yearly', val: newHalfYearly, set: setNewHalfYearly },
+                    { label: 'Annual', val: newAnnual, set: setNewAnnual }
                   ].map(b => (
                     <button
                       key={b.label}
@@ -442,7 +456,9 @@ export default function StaffModule({ onBack }) {
                         {[
                           { key: 'has_w1_w4', label: 'W1–W4' },
                           { key: 'has_midterm', label: 'Midterm' },
-                          { key: 'has_hifz', label: 'Hifz / Viva' }
+                          { key: 'has_hifz', label: 'Hifz / Viva' },
+                          { key: 'has_half_yearly', label: 'Half Yearly' },
+                          { key: 'has_annual', label: 'Annual' }
                         ].map(f => {
                           const on = !!sub[f.key];
                           return (
