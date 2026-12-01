@@ -380,6 +380,30 @@ export default function StaffModule({ onBack }) {
 
           {subClass && (
             <>
+              {/* One-Click Bulk Exam Controls (ON ALL / OFF ALL) */}
+              <div style={{ background: '#fff', padding: 14, borderRadius: 14, border: '1px solid #e2e8f0', marginBottom: 4 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 8 }}>⚡ Bulk Exam Controls (One-Click ON / OFF)</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {[
+                    { key: 'has_w1_w4', label: 'W1–W4 (CCE)' },
+                    { key: 'has_midterm', label: 'Midterm' },
+                    { key: 'has_hifz', label: 'Hifz / Viva' },
+                    { key: 'has_half_yearly', label: 'Half Yearly' },
+                    { key: 'has_annual', label: 'Annual' }
+                  ].map(ex => (
+                    <div key={ex.key} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '7px 10px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontWeight: 700, fontSize: 12, color: '#1e293b', minWidth: 85 }}>{ex.label}</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        <button type="button" onClick={() => bulkToggleExam(ex.key, true, false)} style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 700, fontSize: 10, cursor: 'pointer' }}>ON ({subClass})</button>
+                        <button type="button" onClick={() => bulkToggleExam(ex.key, false, false)} style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#dc2626', color: '#fff', fontWeight: 700, fontSize: 10, cursor: 'pointer' }}>OFF ({subClass})</button>
+                        <button type="button" onClick={() => bulkToggleExam(ex.key, true, true)} style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#0f766e', color: '#fff', fontWeight: 700, fontSize: 10, cursor: 'pointer' }}>ON ALL CLASSES</button>
+                        <button type="button" onClick={() => bulkToggleExam(ex.key, false, true)} style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#7f1d1d', color: '#fff', fontWeight: 700, fontSize: 10, cursor: 'pointer' }}>OFF ALL CLASSES</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* ADD NEW SUBJECT FORM */}
               <form onSubmit={handleAddSubject} style={{ background: '#fff', padding: 14, borderRadius: 14, border: '1px solid #c7d2fe', display: 'flex', flexDirection: 'column', gap: 9 }}>
                 <div style={{ fontSize: 13, fontWeight: 800, color: '#2e44d2', display: 'flex', alignItems: 'center', gap: 6 }}>
