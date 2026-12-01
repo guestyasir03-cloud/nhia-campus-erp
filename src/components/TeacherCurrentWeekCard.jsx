@@ -21,7 +21,7 @@ export default function TeacherCurrentWeekCard({ user, onOpenSyllabus }) {
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    if (user?.role !== 'teacher') return;
+    if (!['teacher', 'principal'].includes(String(user?.role || '').toLowerCase())) return;
     let active = true;
 
     async function loadMyWeek() {
@@ -104,7 +104,7 @@ export default function TeacherCurrentWeekCard({ user, onOpenSyllabus }) {
     return () => { active = false; };
   }, [user]);
 
-  if (user?.role !== 'teacher') return null;
+  if (!['teacher', 'principal'].includes(String(user?.role || '').toLowerCase())) return null;
 
   async function toggleDone(item) {
     const nextVal = !item.is_completed;
