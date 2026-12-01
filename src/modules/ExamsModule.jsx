@@ -11,7 +11,7 @@ export default function ExamsModule({ onBack, user }) {
   const [selectedAssignment, setSelectedAssignment] = useState('');
   const [activeConfig, setActiveConfig] = useState(null); // { has_w1_w4, has_midterm, has_hifz }
   const [examMode, setExamMode] = useState('w1_w4');
-  const [examMaxMarks, setExamMaxMarks] = useState({ w1_w4: 30, midterm: 30, hifz: 100 });
+  const [examMaxMarks, setExamMaxMarks] = useState({ w1_w4: 30, midterm: 30, hifz: 100, half_yearly: 70, annual: 70 });
   const [savingMax, setSavingMax] = useState(false);
 
   useEffect(() => {
@@ -22,7 +22,9 @@ export default function ExamsModule({ onBack, user }) {
           setExamMaxMarks(prev => ({
             w1_w4: Number(parsed.w1_w4) || prev.w1_w4,
             midterm: Number(parsed.midterm) || prev.midterm,
-            hifz: Number(parsed.hifz) || prev.hifz
+            hifz: Number(parsed.hifz) || prev.hifz,
+            half_yearly: Number(parsed.half_yearly) || prev.half_yearly,
+            annual: Number(parsed.annual) || prev.annual
           }));
         } catch {}
       }
@@ -34,7 +36,9 @@ export default function ExamsModule({ onBack, user }) {
     const payload = {
       w1_w4: Math.max(1, Number(examMaxMarks.w1_w4) || 30),
       midterm: Math.max(1, Number(examMaxMarks.midterm) || 30),
-      hifz: Math.max(1, Number(examMaxMarks.hifz) || 100)
+      hifz: Math.max(1, Number(examMaxMarks.hifz) || 100),
+      half_yearly: Math.max(1, Number(examMaxMarks.half_yearly) || 70),
+      annual: Math.max(1, Number(examMaxMarks.annual) || 70)
     };
     setExamMaxMarks(payload);
     await supabase.from('app_settings').upsert({ key: 'exam_max_marks', value: JSON.stringify(payload) }, { onConflict: 'key' });
@@ -156,6 +160,12 @@ export default function ExamsModule({ onBack, user }) {
     if (mode === 'hifz') {
       return clean.toUpperCase().includes('HIFZ') ? clean : `${clean} (Hifz)`;
     }
+    if (mode === 'half_yearly') {
+      return clean.toUpperCase().includes('HALF YEARLY') ? clean : `${clean} (Half Yearly)`;
+    }
+    if (mode === 'annual') {
+      return clean.toUpperCase().includes('ANNUAL') ? clean : `${clean} (Annual)`;
+    }
     return clean;
   }
 
@@ -227,7 +237,7 @@ export default function ExamsModule({ onBack, user }) {
     setLoading(false);
   }
 
-  const isSingleMarkMode = examMode === 'midterm' || examMode === 'hifz'; 
+  const isSingleMarkMode = ['midterm', 'hifz', 'half_yearly', 'annual'].includes(examMode); 
 
   function updateMark(admNo, field, value, max) {
     if (value !== '' && Number(value) > max) {
@@ -311,9 +321,8 @@ export default function ExamsModule({ onBack, user }) {
     const subjects = [...new Set((mkData || []).map(m => m.subject))].sort();
     let maxFinal = 0;
     subjects.forEach(sub => {
-      const isHifzSub = sub.toUpperCase().includes('HIFZ');
-      const isMidSub = sub.toUpperCase().includes('MIDTERM');
-      maxFinal += isHifzSub ? examMaxMarks.hifz : isMidSub ? examMaxMarks.midterm : examMaxMarks.w1_w4;
+      const upSub = sub.toUpperCase();
+      maxFinal += upSub.includes('HIFZ') ? examMaxMarks.hifz : upSub.includes('MIDTERM') ? examMaxMarks.midterm : upSub.includes('HALF YEARLY') ? examMaxMarks.half_yearly : upSub.includes('ANNUAL') ? examMaxMarks.annual : examMaxMarks.w1_w4;
     });
 
     const rows = (stData || []).map(s => {
@@ -391,8 +400,10 @@ export default function ExamsModule({ onBack, user }) {
       const m = markBySub[subName.toUpperCase()] || null;
       const isHifz = subName.toUpperCase().includes('HIFZ');
       const isMid = subName.toUpperCase().includes('MIDTERM');
-      const isSingle = isHifz || isMid;
-      const maxM = isHifz ? examMaxMarks.hifz : isMid ? examMaxMarks.midterm : examMaxMarks.w1_w4;
+      const isHY = subName.toUpperCase().includes('HALF YEARLY');
+      const isAnn = subName.toUpperCase().includes('ANNUAL');
+      const isSingle = isHifz || isMid || isHY || isAnn;
+      const maxM = isHifz ? examMaxMarks.hifz : isMid ? examMaxMarks.midterm : isHY ? examMaxMarks.half_yearly : isAnn ? examMaxMarks.annual : examMaxMarks.w1_w4;
       const passM = isSingle ? 40 : 12;
       totalMax += maxM;
 
@@ -508,7 +519,9 @@ const handleEnterDown = (e) => {
     ? [
         ...(activeConfig.has_w1_w4 ? [{ id: 'w1_w4', label: 'W1–W4 (CCE)' }] : []),
         ...(activeConfig.has_midterm ? [{ id: 'midterm', label: `Midterm (${examMaxMarks.midterm})` }] : []),
-        ...(activeConfig.has_hifz ? [{ id: 'hifz', label: `Hifz / Viva (${examMaxMarks.hifz})` }] : [])
+        ...(activeConfig.has_hifz ? [{ id: 'hifz', label: `Hifz / Viva (${examMaxMarks.hifz})` }] : []),
+        { id: 'half_yearly', label: `Half Yearly (${examMaxMarks.half_yearly})` },
+        { id: 'annual', label: `Annual (${examMaxMarks.annual})` }
       ]
     : [];
 
@@ -518,7 +531,7 @@ const handleEnterDown = (e) => {
         <Header title="Examinations" backAction={onBack} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {[
-            { id: 'entry', label: 'Mark entry (W1–W4 / Hifz / Midterm)', icon: FileText },
+            { id: 'entry', label: 'Mark entry (W1–W4 / Midterm / Half Yearly / Annual / Hifz)', icon: FileText },
             { id: 'report', label: 'Class mark report & Ranking', icon: Award },
             { id: 'gradecard', label: 'Student Grade Card (PDF)', icon: Download }
           ].map(item => {
@@ -540,7 +553,7 @@ const handleEnterDown = (e) => {
         {String(user?.role || '').toLowerCase() === 'admin' && (
           <div style={{ marginTop: 16, background: '#fff', padding: 16, borderRadius: 14, border: '1px solid #e2e8f0' }}>
             <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a', marginBottom: 10 }}>⚙️ Exam Max Marks (Out of) — Admin</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>CCE (W1–W4)</label>
                 <input type="number" min="1" value={examMaxMarks.w1_w4} onChange={e => setExamMaxMarks(p => ({ ...p, w1_w4: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
@@ -552,6 +565,14 @@ const handleEnterDown = (e) => {
               <div>
                 <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Hifz / Viva</label>
                 <input type="number" min="1" value={examMaxMarks.hifz} onChange={e => setExamMaxMarks(p => ({ ...p, hifz: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Half Yearly</label>
+                <input type="number" min="1" value={examMaxMarks.half_yearly} onChange={e => setExamMaxMarks(p => ({ ...p, half_yearly: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: '#64748b', display: 'block', marginBottom: 4 }}>Annual</label>
+                <input type="number" min="1" value={examMaxMarks.annual} onChange={e => setExamMaxMarks(p => ({ ...p, annual: e.target.value }))} style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }} />
               </div>
             </div>
             <button onClick={saveExamMaxMarks} disabled={savingMax} style={{ marginTop: 12, background: '#2563eb', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 16px', fontWeight: 700, fontSize: 13, cursor: 'pointer', width: '100%' }}>
@@ -710,7 +731,7 @@ const handleEnterDown = (e) => {
                     <tr>
                       <th style={{ padding: 10, textAlign: 'left' }}>Student</th>
                       {isSingleMarkMode ? (
-                        <th style={{ padding: 10 }}>Mark ({examMode === 'hifz' ? examMaxMarks.hifz : examMaxMarks.midterm})</th>
+                        <th style={{ padding: 10 }}>Mark ({examMaxMarks[examMode] || 100})</th>
                       ) : (
                         <>
                           <th style={{ padding: 8 }}>W1(15)</th>
