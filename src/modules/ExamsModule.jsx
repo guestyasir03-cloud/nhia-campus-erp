@@ -116,7 +116,17 @@ export default function ExamsModule({ onBack, user }) {
   }, []);
 
   async function loadClasses() {
-    const { data } = await supabase.from('students').select('class_name, roll_no');
+    let data = null;
+    if (navigator.onLine) {
+      try {
+        const res = await supabase.from('students').select('class_name, roll_no');
+        if (!res.error && res.data) {
+          data = res.data;
+          writeCache('exam_classes_raw', data);
+        }
+      } catch {}
+    }
+    if (!data) data = readCache('exam_classes_raw', null);
     if (data) {
       setClasses([...new Set(data.map(d => d.class_name).filter(Boolean))].filter(c => c !== 'ALUMNI').sort());
     }
@@ -233,10 +243,28 @@ export default function ExamsModule({ onBack, user }) {
 
     const dbSubject = getDbSubjectKey(targetSub, targetMode);
 
-    const [{ data: stData }, { data: mkData }] = await Promise.all([
-      supabase.from('students').select('adm_no, name, roll_no').eq('class_name', targetClass).order('roll_no', { ascending: true, nullsFirst: false }).order('name'),
-      supabase.from('marks').select('*').eq('class_name', targetClass).eq('subject', dbSubject)
-    ]);
+    let stData = null;
+    let mkData = null;
+    const stCacheKey = `exam_students_${targetClass}`;
+    const mkCacheKey = `exam_marks_${targetClass}_${dbSubject}`;
+    if (navigator.onLine) {
+      try {
+        const [stRes, mkRes] = await Promise.all([
+          supabase.from('students').select('adm_no, name, roll_no').eq('class_name', targetClass).order('roll_no', { ascending: true, nullsFirst: false }).order('name'),
+          supabase.from('marks').select('*').eq('class_name', targetClass).eq('subject', dbSubject)
+        ]);
+        if (!stRes.error && stRes.data) {
+          stData = stRes.data;
+          writeCache(stCacheKey, stData);
+        }
+        if (!mkRes.error && mkRes.data) {
+          mkData = mkRes.data;
+          writeCache(mkCacheKey, mkData);
+        }
+      } catch {}
+    }
+    if (!stData) stData = readCache(stCacheKey, []);
+    if (!mkData) mkData = readCache(mkCacheKey, []);
 
     const map = {};
     (mkData || []).forEach(m => {
@@ -343,6 +371,11 @@ export default function ExamsModule({ onBack, user }) {
       }
     }
     if (savedOffline) {
+      const mkKey = `exam_marks_${selectedClass}_${rows[0]?.subject || subject}`;
+      const prevCached = readCache(mkKey, []) || [];
+      const mergedMap = new Map(prevCached.map(r => [String(r.adm_no), r]));
+      rows.forEach(r => mergedMap.set(String(r.adm_no), { ...(mergedMap.get(String(r.adm_no)) || {}), ...r }));
+      writeCache(mkKey, Array.from(mergedMap.values()));
       setLoading(false);
       return setMsg('📴 ഓഫ്‌ലൈനിൽ സേവ് ചെയ്തു! നെറ്റ് വരുമ്പോൾ ഓട്ടോമാറ്റിക്കായി സിങ്ക് ആകും.');
     }
