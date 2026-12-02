@@ -51,12 +51,30 @@ export default function ExamClearanceModule({ onBack, user }) {
 
   async function loadAll() {
     setLoading(true);
+    async function fetchAllClearances() {
+      let all = [];
+      let from = 0;
+      const step = 1000;
+      while (true) {
+        const { data, error } = await supabase
+          .from('exam_clearances')
+          .select('*')
+          .order('id', { ascending: true })
+          .range(from, from + step - 1);
+        if (error || !data || data.length === 0) break;
+        all = all.concat(data);
+        if (data.length < step) break;
+        from += step;
+      }
+      return { data: all };
+    }
+
     const [itRes, stRes, sfRes, permRes, clrRes] = await Promise.all([
       supabase.from('exam_clearance_items').select('*').order('sort_order').order('id'),
       supabase.from('students').select('*').order('class_name').order('name').limit(2000),
       supabase.from('staff').select('staff_id, name').order('name').limit(500),
       supabase.from('exam_clearance_staff').select('*').limit(500),
-      supabase.from('exam_clearances').select('*').limit(10000)
+      fetchAllClearances()
     ]);
 
     setItemsList(itRes.data || []);
@@ -142,9 +160,13 @@ export default function ExamClearanceModule({ onBack, user }) {
       return myName ? students.filter(s => norm(s.name) === myName) : [];
     }
     if (isAdmin) return students;
-    const cls = myPerm.assigned_classes || [];
-    if (!cls.length) return students;
-    return students.filter(s => cls.includes(s.class_name));
+    const cls = (myPerm.assigned_classes || []).map(c => String(c || '').trim().toUpperCase()).filter(Boolean);
+    const items = myPerm.assigned_items || [];
+    if (cls.length > 0) {
+      return students.filter(s => cls.includes(String(s.class_name || '').trim().toUpperCase()));
+    }
+    if (items.length === 0) return [];
+    return students;
   }, [students, isAdmin, isStudent, user, myPerm]);
 
   function getDefaultDueFor(itemNameStr, clsName) {
