@@ -1,3 +1,4 @@
+import { readCache, writeCache, enqueueOfflineOp } from '../lib/offlineCache';
 import React, { useState, useEffect } from 'react';
 import {
   ChevronLeft, ClipboardCheck, Edit3, Save,
@@ -136,11 +137,22 @@ export default function AttendanceModule({ onBack, user }) {
   }, []);
 
   async function loadInitialData() {
-    const [{ data: st }, { data: ta }, { data: ct }] = await Promise.all([
-      supabase.from('students').select('class_name'),
-      supabase.from('teacher_assignments').select('staff_id, staff_name'),
-      supabase.from('class_teachers').select('*').order('class_name')
-    ]);
+    let st = null, ta = null, ct = null;
+    if (navigator.onLine) {
+      try {
+        const [stRes, taRes, ctRes] = await Promise.all([
+          supabase.from('students').select('class_name'),
+          supabase.from('teacher_assignments').select('staff_id, staff_name'),
+          supabase.from('class_teachers').select('*').order('class_name')
+        ]);
+        if (!stRes.error && stRes.data) { st = stRes.data; writeCache('att_meta_st', st); }
+        if (!taRes.error && taRes.data) { ta = taRes.data; writeCache('att_meta_ta', ta); }
+        if (!ctRes.error && ctRes.data) { ct = ctRes.data; writeCache('att_meta_ct', ct); }
+      } catch {}
+    }
+    if (!st) st = readCache('att_meta_st', []);
+    if (!ta) ta = readCache('att_meta_ta', []);
+    if (!ct) ct = readCache('att_meta_ct', []);
 
     if (st) {
       setClasses([...new Set(st.map(d => d.class_name).filter(Boolean))].sort());
@@ -222,14 +234,25 @@ export default function AttendanceModule({ onBack, user }) {
     setLoading(true);
     setMsg('');
 
-    const [{ data: stData }, { data: attData }] = await Promise.all([
-      supabase.from('students').select('adm_no, name').eq('class_name', targetCls).order('adm_no'),
-      supabase.from('spot_attendance')
-        .select('*')
-        .eq('class_name', targetCls)
-        .eq('session_date', targetDate)
-        .eq('session_name', targetSess)
-    ]);
+    let stData = null, attData = null;
+    const stKey = `att_students_${targetCls}`;
+    const attKey = `att_spot_${targetCls}_${targetDate}_${targetSess}`;
+    if (navigator.onLine) {
+      try {
+        const [stRes, attRes] = await Promise.all([
+          supabase.from('students').select('adm_no, name').eq('class_name', targetCls).order('adm_no'),
+          supabase.from('spot_attendance')
+            .select('*')
+            .eq('class_name', targetCls)
+            .eq('session_date', targetDate)
+            .eq('session_name', targetSess)
+        ]);
+        if (!stRes.error && stRes.data) { stData = stRes.data; writeCache(stKey, stData); }
+        if (!attRes.error && attRes.data) { attData = attRes.data; writeCache(attKey, attData); }
+      } catch {}
+    }
+    if (!stData) stData = readCache(stKey, []);
+    if (!attData) attData = readCache(attKey, []);
 
     const map = {};
     (stData || []).forEach(s => { map[s.adm_no] = 'P'; });
@@ -264,9 +287,34 @@ export default function AttendanceModule({ onBack, user }) {
       taken_by: user?.name || 'Staff'
     }));
 
-    const { error } = await supabase
-      .from('spot_attendance')
-      .upsert(rows, { onConflict: 'session_date,session_name,adm_no' });
+    let error = null;
+    let savedOffline = false;
+    if (!navigator.onLine) {
+      enqueueOfflineOp({ table: 'spot_attendance', action: 'upsert', payload: rows, options: { onConflict: 'session_date,session_name,adm_no' } });
+      savedOffline = true;
+    } else {
+      try {
+        const res = await supabase
+          .from('spot_attendance')
+          .upsert(rows, { onConflict: 'session_date,session_name,adm_no' });
+        if (res.error) {
+          if (String(res.error.message || '').toLowerCase().includes('fetch')) {
+            enqueueOfflineOp({ table: 'spot_attendance', action: 'upsert', payload: rows, options: { onConflict: 'session_date,session_name,adm_no' } });
+            savedOffline = true;
+          } else {
+            error = res.error;
+          }
+        }
+      } catch {
+        enqueueOfflineOp({ table: 'spot_attendance', action: 'upsert', payload: rows, options: { onConflict: 'session_date,session_name,adm_no' } });
+        savedOffline = true;
+      }
+    }
+    if (savedOffline) {
+      if (rows[0]) writeCache(`att_spot_${rows[0].class_name}_${rows[0].session_date}_${rows[0].session_name}`, rows);
+      setLoading(false);
+      return setMsg(`📴 ഓഫ്‌ലൈനിൽ സേവ് ചെയ്തു (${spotClass} - ${activeSessionName}). നെറ്റ് വരുമ്പോൾ ഓട്ടോ-സിങ്ക് ആകും!`);
+    }
 
     setLoading(false);
     if (error) setMsg('Error: ' + error.message);
@@ -579,13 +627,24 @@ export default function AttendanceModule({ onBack, user }) {
     setLoading(true);
     setMsg('');
 
-    const [{ data: stData }, { data: mData }] = await Promise.all([
-      supabase.from('students').select('adm_no, name').eq('class_name', monthlyClass).order('adm_no'),
-      supabase.from('monthly_attendance')
-        .select('*')
-        .eq('class_name', monthlyClass)
-        .eq('month_year', monthYear)
-    ]);
+    let stData = null, mData = null;
+    const mStKey = `att_students_${monthlyClass}`;
+    const mDataKey = `att_monthly_${monthlyClass}_${monthYear}`;
+    if (navigator.onLine) {
+      try {
+        const [stRes, mRes] = await Promise.all([
+          supabase.from('students').select('adm_no, name').eq('class_name', monthlyClass).order('adm_no'),
+          supabase.from('monthly_attendance')
+            .select('*')
+            .eq('class_name', monthlyClass)
+            .eq('month_year', monthYear)
+        ]);
+        if (!stRes.error && stRes.data) { stData = stRes.data; writeCache(mStKey, stData); }
+        if (!mRes.error && mRes.data) { mData = mRes.data; writeCache(mDataKey, mData); }
+      } catch {}
+    }
+    if (!stData) stData = readCache(mStKey, []);
+    if (!mData) mData = readCache(mDataKey, []);
 
     const map = {};
     if (mData && mData.length > 0) {
@@ -623,9 +682,34 @@ export default function AttendanceModule({ onBack, user }) {
       return setMsg('No present days entered to save.');
     }
 
-    const { error } = await supabase
-      .from('monthly_attendance')
-      .upsert(rows, { onConflict: 'adm_no,month_year' });
+    let error = null;
+    let savedOffline = false;
+    if (!navigator.onLine) {
+      enqueueOfflineOp({ table: 'monthly_attendance', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,month_year' } });
+      savedOffline = true;
+    } else {
+      try {
+        const res = await supabase
+          .from('monthly_attendance')
+          .upsert(rows, { onConflict: 'adm_no,month_year' });
+        if (res.error) {
+          if (String(res.error.message || '').toLowerCase().includes('fetch')) {
+            enqueueOfflineOp({ table: 'monthly_attendance', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,month_year' } });
+            savedOffline = true;
+          } else {
+            error = res.error;
+          }
+        }
+      } catch {
+        enqueueOfflineOp({ table: 'monthly_attendance', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,month_year' } });
+        savedOffline = true;
+      }
+    }
+    if (savedOffline) {
+      if (rows[0]) writeCache(`att_monthly_${rows[0].class_name || monthlyClass}_${rows[0].month_year || monthYear}`, rows);
+      setLoading(false);
+      return setMsg(`📴 ഓഫ്‌ലൈനിൽ സേവ് ചെയ്തു (${rows.length} students - ${monthYear}). നെറ്റ് വരുമ്പോൾ ഓട്ടോ-സിങ്ക് ആകും!`);
+    }
 
     setLoading(false);
     if (error) setMsg('Error: ' + error.message);
