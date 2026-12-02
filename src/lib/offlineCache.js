@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getHttpQueue, flushHttpQueue } from './offlineEngine';
 
 const PREFIX = 'nhia_cache_v1_';
 const QUEUE_KEY = 'nhia_offline_queue_v1';
@@ -17,9 +18,7 @@ export function readCache(key, fallback = null) {
 export function writeCache(key, data) {
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
-  } catch {
-    // Ignore storage quota errors safely
-  }
+  } catch {}
 }
 
 export function getOfflineQueue() {
@@ -32,12 +31,16 @@ export function getOfflineQueue() {
   }
 }
 
+export function getTotalPendingCount() {
+  return getOfflineQueue().length + getHttpQueue().length;
+}
+
 function persistQueue(q) {
   try {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
   } catch {}
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('nhia-sync-change', { detail: { count: q.length } }));
+    window.dispatchEvent(new CustomEvent('nhia-sync-change', { detail: { count: getTotalPendingCount() } }));
   }
 }
 
@@ -46,7 +49,7 @@ export function enqueueOfflineOp(op) {
     const q = getOfflineQueue();
     q.push({ ...op, id: op.id || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, createdAt: Date.now() });
     persistQueue(q);
-    return q.length;
+    return getTotalPendingCount();
   } catch {
     return 0;
   }
@@ -57,16 +60,19 @@ let isFlushing = false;
 export async function flushOfflineQueue(supabaseClient = supabase) {
   const client = supabaseClient || supabase;
   if (isFlushing || !client || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    return { synced: 0, remaining: getOfflineQueue().length };
+    return { synced: 0, remaining: getTotalPendingCount() };
   }
-  const q = getOfflineQueue();
-  if (q.length === 0) return { synced: 0, remaining: 0 };
+
+  const totalBefore = getTotalPendingCount();
+  if (totalBefore === 0) return { synced: 0, remaining: 0 };
 
   isFlushing = true;
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('nhia-sync-status', { detail: { syncing: true, count: q.length } }));
+    window.dispatchEvent(new CustomEvent('nhia-sync-status', { detail: { syncing: true, count: totalBefore } }));
   }
 
+  // 1. Flush structured table ops
+  const q = getOfflineQueue();
   const remaining = [];
   let synced = 0;
 
@@ -91,18 +97,30 @@ export async function flushOfflineQueue(supabaseClient = supabase) {
       remaining.push(item);
     }
   }
-
   persistQueue(remaining);
+
+  // 2. Flush universal HTTP offline ops (from all other modules)
+  const httpRes = await flushHttpQueue();
+  synced += httpRes.synced;
+
+  const totalRemaining = getTotalPendingCount();
   isFlushing = false;
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('nhia-sync-status', { detail: { syncing: false, synced, count: remaining.length } }));
+    window.dispatchEvent(new CustomEvent('nhia-sync-status', { detail: { syncing: false, synced, count: totalRemaining } }));
   }
-  return { synced, remaining: remaining.length };
+  return { synced, remaining: totalRemaining };
 }
 
-// Auto-sync immediately when internet returns
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     flushOfflineQueue(supabase);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      if (getTotalPendingCount() > 0) flushOfflineQueue(supabase);
+      if (navigator.serviceWorker) {
+        navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+      }
+    }
   });
 }

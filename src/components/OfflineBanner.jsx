@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { flushOfflineQueue, getOfflineQueue } from '../lib/offlineCache';
+import { flushOfflineQueue, getTotalPendingCount } from '../lib/offlineCache';
 
 export default function OfflineBanner() {
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [pending, setPending] = useState(() => getOfflineQueue().length);
+  const [pending, setPending] = useState(() => getTotalPendingCount());
   const [syncing, setSyncing] = useState(false);
   const [justSynced, setJustSynced] = useState(false);
 
   useEffect(() => {
     const onOnline = () => { setOnline(true); flushOfflineQueue(); };
     const onOffline = () => setOnline(false);
-    const onQueueChange = (e) => setPending(e.detail?.count ?? getOfflineQueue().length);
+    const onQueueChange = () => setPending(getTotalPendingCount());
     const onSyncStatus = (e) => {
       setSyncing(!!e.detail?.syncing);
-      setPending(e.detail?.count ?? getOfflineQueue().length);
+      setPending(e.detail?.count ?? getTotalPendingCount());
       if (!e.detail?.syncing && e.detail?.synced > 0) {
         setJustSynced(true);
         setTimeout(() => setJustSynced(false), 3500);
@@ -25,7 +25,7 @@ export default function OfflineBanner() {
     window.addEventListener('nhia-sync-change', onQueueChange);
     window.addEventListener('nhia-sync-status', onSyncStatus);
 
-    if (navigator.onLine && getOfflineQueue().length > 0) flushOfflineQueue();
+    if (navigator.onLine && getTotalPendingCount() > 0) flushOfflineQueue();
 
     return () => {
       window.removeEventListener('online', onOnline);
