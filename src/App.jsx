@@ -1,3 +1,4 @@
+import OfflineBanner from './components/OfflineBanner';
 ﻿import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   FileText, Calendar, Users, Wallet, Star, BookOpen, Award,
@@ -466,6 +467,7 @@ export default function App() {
 
   return (
     <div style={{ minHeight: '100vh', paddingBottom: 80, maxWidth: 520, margin: '0 auto', background: '#f4f6fc' }}>
+      <OfflineBanner />
       {/* TOP HEADER */}
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 18px', background: '#f4f6fc', position: 'sticky', top: 0, zIndex: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

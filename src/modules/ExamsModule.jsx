@@ -1,3 +1,4 @@
+import { readCache, writeCache, enqueueOfflineOp } from '../lib/offlineCache';
 ﻿import React, { useState, useEffect } from 'react';
 import { FileText, Award, Download, ChevronLeft, Save, Search } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -122,14 +123,26 @@ export default function ExamsModule({ onBack, user }) {
   }
 
   async function loadAssignments() {
-    const { data, error } = await supabase
-      .from('subject_assignments')
-      .select('*')
-      
-      .order('class_name')
-      .order('subject_name');
-
+        let data = null;
+    let error = null;
+    if (navigator.onLine) {
+      try {
+        const res = await supabase
+          .from('subject_assignments')
+          .select('*')
+          .order('class_name')
+          .order('subject_name');
+        data = res.data;
+        error = res.error;
+        if (!error && data) writeCache('exam_subject_assignments', data);
+      } catch (e) {
+        error = e;
+      }
+    }
     if (error || !data) {
+      data = readCache('exam_subject_assignments', null);
+    }
+    if (!data) {
       setAssignments([]);
       return;
     }
@@ -308,7 +321,31 @@ export default function ExamsModule({ onBack, user }) {
       return setMsg('⚠️ സേവ് ചെയ്യാൻ മാർക്കുകളൊന്നും നൽകിയിട്ടില്ല.');
     }
 
-    const { error } = await supabase.from('marks').upsert(rows, { onConflict: 'adm_no,subject,academic_year' });
+    let error = null;
+    let savedOffline = false;
+    if (!navigator.onLine) {
+      enqueueOfflineOp({ table: 'marks', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,subject,academic_year' } });
+      savedOffline = true;
+    } else {
+      try {
+        const res = await supabase.from('marks').upsert(rows, { onConflict: 'adm_no,subject,academic_year' });
+        if (res.error) {
+          if (String(res.error.message || '').toLowerCase().includes('fetch')) {
+            enqueueOfflineOp({ table: 'marks', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,subject,academic_year' } });
+            savedOffline = true;
+          } else {
+            error = res.error;
+          }
+        }
+      } catch {
+        enqueueOfflineOp({ table: 'marks', action: 'upsert', payload: rows, options: { onConflict: 'adm_no,subject,academic_year' } });
+        savedOffline = true;
+      }
+    }
+    if (savedOffline) {
+      setLoading(false);
+      return setMsg('📴 ഓഫ്‌ലൈനിൽ സേവ് ചെയ്തു! നെറ്റ് വരുമ്പോൾ ഓട്ടോമാറ്റിക്കായി സിങ്ക് ആകും.');
+    }
     setLoading(false);
     if (error) setMsg('âŒ Error: ' + error.message);
     else setMsg(`✅ ${rows.length} കുട്ടികളുടെ ${dbSubject} മാർക്കുകൾ സേവ് ചെയ്തു!`);
