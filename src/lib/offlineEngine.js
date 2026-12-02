@@ -1,8 +1,7 @@
-const API_CACHE_NAME = 'nhia-supabase-api-v1';
+﻿const API_CACHE_NAME = 'nhia-supabase-api-v2';
 const HTTP_QUEUE_KEY = 'nhia_http_sync_queue_v1';
 const nativeFetch = globalThis.fetch.bind(globalThis);
 
-// Short in-memory freshness window (30s) for instant 0ms tab/module switching
 const freshCacheUntil = new Map();
 
 function getTableName(url) {
@@ -27,12 +26,12 @@ function serializeHeaders(headers) {
   return obj;
 }
 
-function buildCacheRequest(url, headers) {
+function buildCacheRequest(url, method, headers) {
   const accept = headers.get('accept') || '';
   const range = headers.get('range') || '';
   const prefer = headers.get('prefer') || '';
   const sep = url.includes('?') ? '&' : '?';
-  const keyUrl = `${url}${sep}__acc=${encodeURIComponent(accept)}&__rng=${encodeURIComponent(range)}&__prf=${encodeURIComponent(prefer)}`;
+  const keyUrl = `${url}${sep}__m=${method}&__acc=${encodeURIComponent(accept)}&__rng=${encodeURIComponent(range)}&__prf=${encodeURIComponent(prefer)}`;
   return { keyUrl, req: new Request(keyUrl, { method: 'GET' }) };
 }
 
@@ -108,7 +107,7 @@ function makeEmptyResponse(method, accept) {
   const isSingle = accept.includes('vnd.pgrst.object');
   return new Response(isSingle ? 'null' : '[]', {
     status: 200,
-    headers: { 'Content-Type': 'application/json', 'X-NHIA-Offline-Empty': '1' }
+    headers: { 'Content-Type': 'application/json', 'Content-Range': '*/0', 'X-NHIA-Offline-Empty': '1' }
   });
 }
 
@@ -131,21 +130,39 @@ function makeOfflineWriteResponse(bodyText, accept) {
   });
 }
 
-async function readApiCache(req) {
+async function readApiCache(req, method) {
   if (typeof caches === 'undefined') return null;
   try {
     const cache = await caches.open(API_CACHE_NAME);
-    return (await cache.match(req)) || null;
+    const cached = await cache.match(req);
+    if (!cached) return null;
+    if (method === 'HEAD') {
+      const h = new Headers();
+      const cr = cached.headers.get('content-range');
+      if (cr) h.set('Content-Range', cr);
+      const ct = cached.headers.get('content-type');
+      if (ct) h.set('Content-Type', ct);
+      return new Response(null, { status: 200, headers: h });
+    }
+    return cached;
   } catch {
     return null;
   }
 }
 
-async function writeApiCache(req, keyUrl, res) {
-  if (typeof caches === 'undefined' || !res || res.status !== 200) return;
+async function writeApiCache(req, keyUrl, method, res) {
+  if (typeof caches === 'undefined' || !res || (res.status !== 200 && res.status !== 206)) return;
   try {
+    const h = new Headers();
+    const ct = res.headers.get('content-type');
+    const cr = res.headers.get('content-range');
+    if (ct) h.set('Content-Type', ct);
+    if (cr) h.set('Content-Range', cr);
+    const bodyText = method === 'HEAD' ? '' : await res.clone().text();
+    // Normalize 206 -> 200 because Browser Cache API rejects 206 Partial Content
+    const cacheable = new Response(bodyText, { status: 200, headers: h });
     const cache = await caches.open(API_CACHE_NAME);
-    await cache.put(req, res.clone());
+    await cache.put(req, cacheable);
     freshCacheUntil.set(keyUrl, Date.now() + 30000);
   } catch {}
 }
@@ -154,7 +171,6 @@ export async function offlineSupabaseFetch(input, init = {}) {
   const url = typeof input === 'string' ? input : input?.url || '';
   const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
 
-  // Only intercept Supabase REST table calls (skip auth, storage, rpc)
   if (!url.includes('/rest/v1/') || url.includes('/rest/v1/rpc/')) {
     return nativeFetch(input, init);
   }
@@ -165,46 +181,38 @@ export async function offlineSupabaseFetch(input, init = {}) {
 
   // READ REQUESTS (GET / HEAD)
   if (method === 'GET' || method === 'HEAD') {
-    const { keyUrl, req } = buildCacheRequest(url, headers);
+    const { keyUrl, req } = buildCacheRequest(url, method, headers);
 
-    // Offline -> instant cache hit (or safe empty response, never stuck loading)
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      if (method === 'GET') {
-        const cached = await readApiCache(req);
-        if (cached) return cached;
-      }
+      const cached = await readApiCache(req, method);
+      if (cached) return cached;
       return makeEmptyResponse(method, accept);
     }
 
-    // Online + recently cached -> return instantly (0ms) & refresh quietly in background
-    if (method === 'GET' && (freshCacheUntil.get(keyUrl) || 0) > Date.now()) {
-      const cached = await readApiCache(req);
+    if ((freshCacheUntil.get(keyUrl) || 0) > Date.now()) {
+      const cached = await readApiCache(req, method);
       if (cached) {
         fetchWithTimeout(input, init, 8000)
-          .then(res => writeApiCache(req, keyUrl, res))
+          .then(res => writeApiCache(req, keyUrl, method, res))
           .catch(() => {});
         return cached;
       }
     }
 
-    // Online -> fetch with 6s timeout so slow/dead Wi-Fi falls back to cache smoothly
     try {
       const res = await fetchWithTimeout(input, init, 6000);
-      if (method === 'GET' && res.status === 200) {
-        await writeApiCache(req, keyUrl, res);
+      if (res.status === 200 || res.status === 206) {
+        await writeApiCache(req, keyUrl, method, res);
       }
       return res;
     } catch {
-      if (method === 'GET') {
-        const cached = await readApiCache(req);
-        if (cached) return cached;
-      }
+      const cached = await readApiCache(req, method);
+      if (cached) return cached;
       return makeEmptyResponse(method, accept);
     }
   }
 
   // WRITE REQUESTS (POST / PATCH / PUT / DELETE)
-  invalidateTableCache(table);
   const bodyText = typeof init?.body === 'string' ? init.body : null;
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -212,6 +220,7 @@ export async function offlineSupabaseFetch(input, init = {}) {
     return makeOfflineWriteResponse(bodyText, accept);
   }
 
+  invalidateTableCache(table);
   try {
     return await fetchWithTimeout(input, init, 12000);
   } catch {
@@ -247,7 +256,6 @@ export async function flushHttpQueue() {
       } else if (res.status >= 500) {
         remaining.push(item);
       } else {
-        // 4xx validation/conflict error — skip so it does not block newer updates
         synced += 1;
       }
     } catch {
