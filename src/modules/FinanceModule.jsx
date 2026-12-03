@@ -74,15 +74,11 @@ export default function FinanceModule({ onBack, user }) {
     (async () => {
       setMonthlyPaidLoading(true);
       try {
-        const startISO = new Date(`${currentYM}-01T00:00:00+05:30`).toISOString();
-        const endISO = new Date(`${addOneMonth(currentYM)}-01T00:00:00+05:30`).toISOString();
         const { data } = await supabase
           .from('donation_receipts')
           .select('adm_no, month_paid, amount, created_at')
           .eq('class_name', selectedClass)
           .gt('amount', 0)
-          .gte('created_at', startISO)
-          .lt('created_at', endISO)
           .order('created_at', { ascending: true });
         if (!cancelled) setMonthlyReceipts(data || []);
       } catch {
@@ -95,19 +91,35 @@ export default function FinanceModule({ onBack, user }) {
   }, [isStudent, selectedClass, currentYM, tab, lastPaidMap]);
 
   const monthlyPaidList = (() => {
-    const byAdm = new Map();
+    const startMs = new Date(`${currentYM}-01T00:00:00+05:30`).getTime();
+    const endMs = new Date(`${addOneMonth(currentYM)}-01T00:00:00+05:30`).getTime();
+
+    const paidInMonthAdm = new Set();
+    const monthPaidElsewhere = new Set();
+
     (monthlyReceipts || []).forEach(r => {
       const key = String(r.adm_no);
-      if (!byAdm.has(key)) byAdm.set(key, []);
-      if (r.month_paid) byAdm.get(key).push(r.month_paid);
+      const ts = r.created_at ? new Date(r.created_at).getTime() : NaN;
+      const inSelectedMonth = !Number.isNaN(ts) && ts >= startMs && ts < endMs;
+      if (inSelectedMonth) {
+        paidInMonthAdm.add(key);
+      } else if (r.month_paid === currentYM) {
+        monthPaidElsewhere.add(key);
+      }
     });
+
     const out = [];
     students.forEach(s => {
       const key = String(s.adm_no);
-      if (byAdm.has(key)) {
-        const months = [...new Set(byAdm.get(key))].sort();
-        const lastPaid = months[months.length - 1] || lastPaidMap[s.adm_no] || '';
-        out.push({ adm_no: s.adm_no, name: s.name, paidMonths: months, lastPaid });
+      const actualLastPaid = lastPaidMap[s.adm_no] || '';
+      const hasPaidForMonth = actualLastPaid === currentYM && !monthPaidElsewhere.has(key);
+      if (paidInMonthAdm.has(key) || hasPaidForMonth) {
+        out.push({
+          adm_no: s.adm_no,
+          name: s.name,
+          paidMonths: [],
+          lastPaid: actualLastPaid || currentYM
+        });
       }
     });
     return out;
@@ -684,7 +696,7 @@ export default function FinanceModule({ onBack, user }) {
                 ) : monthlyPaidList.length === 0 ? (
                   <tr>
                     <td colSpan={4} style={{ padding: 14, textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0' }}>
-                      No payments recorded via +1 Mo in {formatYM(currentYM)} for Class {selectedClass}.
+                      No payments recorded in {formatYM(currentYM)} for Class {selectedClass}.
                     </td>
                   </tr>
                 ) : (
