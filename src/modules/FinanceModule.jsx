@@ -64,6 +64,54 @@ export default function FinanceModule({ onBack, user }) {
   const autoYM = getCurrentYM();
   const [manualYM, setManualYM] = useState('');
   const currentYM = manualYM || autoYM;
+  const [parentReportMode, setParentReportMode] = useState('all'); // 'all' | 'paid_only'
+  const [monthlyReceipts, setMonthlyReceipts] = useState([]);
+  const [monthlyPaidLoading, setMonthlyPaidLoading] = useState(false);
+
+  useEffect(() => {
+    if (isStudent || !selectedClass || tab !== 'parent_report') return;
+    let cancelled = false;
+    (async () => {
+      setMonthlyPaidLoading(true);
+      try {
+        const startISO = new Date(`${currentYM}-01T00:00:00+05:30`).toISOString();
+        const endISO = new Date(`${addOneMonth(currentYM)}-01T00:00:00+05:30`).toISOString();
+        const { data } = await supabase
+          .from('donation_receipts')
+          .select('adm_no, month_paid, amount, created_at')
+          .eq('class_name', selectedClass)
+          .gt('amount', 0)
+          .gte('created_at', startISO)
+          .lt('created_at', endISO)
+          .order('created_at', { ascending: true });
+        if (!cancelled) setMonthlyReceipts(data || []);
+      } catch {
+        if (!cancelled) setMonthlyReceipts([]);
+      } finally {
+        if (!cancelled) setMonthlyPaidLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isStudent, selectedClass, currentYM, tab, lastPaidMap]);
+
+  const monthlyPaidList = (() => {
+    const byAdm = new Map();
+    (monthlyReceipts || []).forEach(r => {
+      const key = String(r.adm_no);
+      if (!byAdm.has(key)) byAdm.set(key, []);
+      if (r.month_paid) byAdm.get(key).push(r.month_paid);
+    });
+    const out = [];
+    students.forEach(s => {
+      const key = String(s.adm_no);
+      if (byAdm.has(key)) {
+        const months = [...new Set(byAdm.get(key))].sort();
+        const lastPaid = months[months.length - 1] || lastPaidMap[s.adm_no] || '';
+        out.push({ adm_no: s.adm_no, name: s.name, paidMonths: months, lastPaid });
+      }
+    });
+    return out;
+  })();
   const [selYear, selMonth] = currentYM.split('-');
   const yearOptions = (() => {
     const cy = Number(autoYM.split('-')[0]);
@@ -257,14 +305,24 @@ export default function FinanceModule({ onBack, user }) {
 
   function copyParentWhatsApp() {
     let text = `NOORUL HIDAYA ISLAMIC ACADEMY\n`;
-    text += `Monthly Donation Status — Class ${selectedClass}\n`;
-    text += `As of ${formatYM(currentYM)}\n\n`;
-    students.forEach((s, i) => {
-      const lp = formatYM(lastPaidMap[s.adm_no]);
-      const pm = getPendingMonths(lastPaidMap[s.adm_no], currentYM);
-      const pText = pm === null ? '' : pm === 0 ? ' (Up to date)' : ` (${pm} mo pending)`;
-      text += `${i + 1}. ${s.name} (${s.adm_no}) — Last Paid: ${lp}${pText}\n`;
-    });
+    if (parentReportMode === 'paid_only') {
+      text += `Monthly Donation Paid List — Class ${selectedClass}\n`;
+      text += `Month: ${formatYM(currentYM)} (${monthlyPaidList.length} Students)\n\n`;
+      monthlyPaidList.forEach((s, i) => {
+        const lp = formatYM(s.lastPaid);
+        const multi = s.paidMonths.length > 1 ? ` [${s.paidMonths.map(formatYM).join(', ')}]` : '';
+        text += `${i + 1}. ${s.name} (${s.adm_no}) — Last Paid: ${lp}${multi}\n`;
+      });
+    } else {
+      text += `Monthly Donation Status — Class ${selectedClass}\n`;
+      text += `As of ${formatYM(currentYM)}\n\n`;
+      students.forEach((s, i) => {
+        const lp = formatYM(lastPaidMap[s.adm_no]);
+        const pm = getPendingMonths(lastPaidMap[s.adm_no], currentYM);
+        const pText = pm === null ? '' : pm === 0 ? ' (Up to date)' : ` (${pm} mo pending)`;
+        text += `${i + 1}. ${s.name} (${s.adm_no}) — Last Paid: ${lp}${pText}\n`;
+      });
+    }
     navigator.clipboard.writeText(text);
     setMsg('Parent report copied to clipboard.');
   }
@@ -564,14 +622,91 @@ export default function FinanceModule({ onBack, user }) {
       {/* TAB 2: PARENT REPORT */}
       {tab === 'parent_report' && students.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', background: '#e2e8f0', padding: 4, borderRadius: 12, gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => setParentReportMode('all')}
+              style={{
+                flex: 1, padding: '8px 6px', borderRadius: 9, border: 'none', cursor: 'pointer',
+                fontSize: 11.5, fontWeight: 700,
+                background: parentReportMode === 'all' ? '#fff' : 'transparent',
+                color: parentReportMode === 'all' ? '#2e44d2' : '#475569'
+              }}
+            >
+              Full Class (With Pending)
+            </button>
+            <button
+              type="button"
+              onClick={() => setParentReportMode('paid_only')}
+              style={{
+                flex: 1, padding: '8px 6px', borderRadius: 9, border: 'none', cursor: 'pointer',
+                fontSize: 11.5, fontWeight: 700,
+                background: parentReportMode === 'paid_only' ? '#fff' : 'transparent',
+                color: parentReportMode === 'paid_only' ? '#15803d' : '#475569'
+              }}
+            >
+              Paid in {formatYM(currentYM)} ({monthlyPaidList.length})
+            </button>
+          </div>
+
           <div id="nhia-parent-donation-report" style={{ background: '#fff', borderRadius: 14, border: '1px solid #cbd5e1', padding: 14 }}>
             <div style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: 8, marginBottom: 12 }}>
               <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>NOORUL HIDAYA ISLAMIC ACADEMY</div>
               <div style={{ fontSize: 12, fontWeight: 700, color: '#2e44d2', marginTop: 2 }}>
-                Monthly Donation Status — Class {selectedClass} (As of {formatYM(currentYM)})
+                {parentReportMode === 'paid_only'
+                  ? `Monthly Donation Paid List — Class ${selectedClass} (${formatYM(currentYM)})`
+                  : `Monthly Donation Status — Class ${selectedClass} (As of ${formatYM(currentYM)})`}
+                {parentReportMode === 'paid_only' && (
+                  <div style={{ fontSize: 11, fontWeight: 600, color: '#475569', marginTop: 2 }}>
+                    Paid Students: {monthlyPaidList.length} of {students.length}
+                  </div>
+                )}
               </div>
             </div>
 
+            {parentReportMode === 'paid_only' ? (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead style={{ background: '#1e293b', color: '#fff' }}>
+                <tr>
+                  <th style={{ padding: 7, textAlign: 'center', border: '1px solid #334155' }}>Sl</th>
+                  <th style={{ padding: 7, textAlign: 'center', border: '1px solid #334155' }}>Adm</th>
+                  <th style={{ padding: 7, textAlign: 'left', border: '1px solid #334155' }}>Student Name</th>
+                  <th style={{ padding: 7, textAlign: 'center', border: '1px solid #334155' }}>Last Paid</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyPaidLoading ? (
+                  <tr>
+                    <td colSpan={4} style={{ padding: 14, textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0' }}>
+                      Loading paid list...
+                    </td>
+                  </tr>
+                ) : monthlyPaidList.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ padding: 14, textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0' }}>
+                      No payments recorded via +1 Mo in {formatYM(currentYM)} for Class {selectedClass}.
+                    </td>
+                  </tr>
+                ) : (
+                  monthlyPaidList.map((s, idx) => (
+                    <tr key={s.adm_no}>
+                      <td style={{ padding: 7, textAlign: 'center', border: '1px solid #e2e8f0', color: '#64748b' }}>{idx + 1}</td>
+                      <td style={{ padding: 7, textAlign: 'center', border: '1px solid #e2e8f0', color: '#475569' }}>{s.adm_no}</td>
+                      <td style={{ padding: 7, fontWeight: 700, border: '1px solid #e2e8f0', color: '#0f172a' }}>{s.name}</td>
+                      <td style={{ padding: 7, textAlign: 'center', fontWeight: 700, border: '1px solid #e2e8f0', color: '#15803d' }}>
+                        <div>{formatYM(s.lastPaid)}</div>
+                        {s.paidMonths.length > 1 && (
+                          <div style={{ fontSize: 10, fontWeight: 600, color: '#64748b', marginTop: 2 }}>
+                            ({s.paidMonths.map(formatYM).join(', ')})
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead style={{ background: '#1e293b', color: '#fff' }}>
                 <tr>
@@ -600,6 +735,7 @@ export default function FinanceModule({ onBack, user }) {
                 })}
               </tbody>
             </table>
+          )}
           </div>
 
           <button onClick={copyParentWhatsApp} style={{ width: '100%', padding: 12, borderRadius: 10, border: 'none', background: '#25d366', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -611,11 +747,15 @@ export default function FinanceModule({ onBack, user }) {
             onJPEG={() => downloadJPEG('nhia-parent-donation-report', `Donation_Status_${selectedClass}.jpg`)}
             onExcel={() => downloadCSV(
               `Donation_Status_${selectedClass}.csv`,
-              ['Sl No', 'Adm No', 'Student Name', 'Last Paid Month', 'Pending Months'],
-              students.map((s, i) => {
-                const pm = getPendingMonths(lastPaidMap[s.adm_no], currentYM);
-                return [i + 1, s.adm_no, s.name, formatYM(lastPaidMap[s.adm_no]), pm === null ? 'Not Set' : pm];
-              })
+              parentReportMode === 'paid_only'
+                ? ['Sl No', 'Adm No', 'Student Name', 'Last Paid Month']
+                : ['Sl No', 'Adm No', 'Student Name', 'Last Paid Month', 'Pending Months'],
+              parentReportMode === 'paid_only'
+                ? monthlyPaidList.map((s, i) => [i + 1, s.adm_no, s.name, formatYM(s.lastPaid)])
+                : students.map((s, i) => {
+                    const pm = getPendingMonths(lastPaidMap[s.adm_no], currentYM);
+                    return [i + 1, s.adm_no, s.name, formatYM(lastPaidMap[s.adm_no]), pm === null ? 'Not Set' : pm];
+                  })
             )}
           />
         </div>
