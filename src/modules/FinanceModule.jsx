@@ -67,6 +67,44 @@ export default function FinanceModule({ onBack, user }) {
   const [parentReportMode, setParentReportMode] = useState('all'); // 'all' | 'paid_only'
   const [monthlyReceipts, setMonthlyReceipts] = useState([]);
   const [monthlyPaidLoading, setMonthlyPaidLoading] = useState(false);
+  const [monthlyLogMap, setMonthlyLogMap] = useState({});
+  const [origLastPaidMap, setOrigLastPaidMap] = useState({});
+
+  async function updateMonthlyLog(cls, ym, updaterFn) {
+    if (!cls || !ym) return;
+    const key = `donation_monthly_log_${cls}_${ym}`;
+    let current = {};
+    try {
+      const { data } = await supabase.from('app_settings').select('value').eq('key', key).maybeSingle();
+      if (data?.value) current = JSON.parse(data.value) || {};
+    } catch {
+      current = {};
+    }
+    const next = updaterFn({ ...current });
+    await supabase.from('app_settings').upsert({ key, value: JSON.stringify(next) }, { onConflict: 'key' });
+    if (cls === selectedClass && ym === currentYM) {
+      setMonthlyLogMap(next);
+    }
+  }
+
+  async function importCurrentClassToMonthLog() {
+    if (!selectedClass || students.length === 0) return;
+    const withLP = students.filter(s => lastPaidMap[s.adm_no]);
+    if (withLP.length === 0) return alert('No students have Last Paid Month set.');
+    if (!window.confirm(`Add all ${withLP.length} students (with Last Paid set) into ${formatYM(currentYM)} Paid List?`)) return;
+    await updateMonthlyLog(selectedClass, currentYM, log => {
+      withLP.forEach(s => { log[String(s.adm_no)] = lastPaidMap[s.adm_no]; });
+      return log;
+    });
+    setMsg(`Added ${withLP.length} students to ${formatYM(currentYM)} Paid List.`);
+  }
+
+  async function clearMonthLog() {
+    if (!selectedClass) return;
+    if (!window.confirm(`Clear manual logged entries for ${selectedClass} (${formatYM(currentYM)})?`)) return;
+    await updateMonthlyLog(selectedClass, currentYM, () => ({}));
+    setMsg(`Cleared manual log for ${formatYM(currentYM)}.`);
+  }
 
   useEffect(() => {
     if (isStudent || !selectedClass || tab !== 'parent_report') return;
@@ -74,15 +112,42 @@ export default function FinanceModule({ onBack, user }) {
     (async () => {
       setMonthlyPaidLoading(true);
       try {
-        const { data } = await supabase
-          .from('donation_receipts')
-          .select('adm_no, month_paid, amount, created_at')
-          .eq('class_name', selectedClass)
-          .gt('amount', 0)
-          .order('created_at', { ascending: true });
-        if (!cancelled) setMonthlyReceipts(data || []);
+        const startISO = new Date(`${currentYM}-01T00:00:00+05:30`).toISOString();
+        const endISO = new Date(`${addOneMonth(currentYM)}-01T00:00:00+05:30`).toISOString();
+        const logKey = `donation_monthly_log_${selectedClass}_${currentYM}`;
+
+        const [recRes, logRes] = await Promise.all([
+          supabase
+            .from('donation_receipts')
+            .select('adm_no, month_paid, amount, created_at')
+            .eq('class_name', selectedClass)
+            .gt('amount', 0)
+            .gte('created_at', startISO)
+            .lt('created_at', endISO)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('app_settings')
+            .select('value')
+            .eq('key', logKey)
+            .maybeSingle()
+        ]);
+
+        let parsedLog = {};
+        try {
+          if (logRes?.data?.value) parsedLog = JSON.parse(logRes.data.value) || {};
+        } catch {
+          parsedLog = {};
+        }
+
+        if (!cancelled) {
+          setMonthlyReceipts(recRes?.data || []);
+          setMonthlyLogMap(parsedLog);
+        }
       } catch {
-        if (!cancelled) setMonthlyReceipts([]);
+        if (!cancelled) {
+          setMonthlyReceipts([]);
+          setMonthlyLogMap({});
+        }
       } finally {
         if (!cancelled) setMonthlyPaidLoading(false);
       }
@@ -91,34 +156,29 @@ export default function FinanceModule({ onBack, user }) {
   }, [isStudent, selectedClass, currentYM, tab, lastPaidMap]);
 
   const monthlyPaidList = (() => {
-    const startMs = new Date(`${currentYM}-01T00:00:00+05:30`).getTime();
-    const endMs = new Date(`${addOneMonth(currentYM)}-01T00:00:00+05:30`).getTime();
-
-    const paidInMonthAdm = new Set();
-    const monthPaidElsewhere = new Set();
-
+    const receiptLatestByAdm = new Map();
     (monthlyReceipts || []).forEach(r => {
       const key = String(r.adm_no);
-      const ts = r.created_at ? new Date(r.created_at).getTime() : NaN;
-      const inSelectedMonth = !Number.isNaN(ts) && ts >= startMs && ts < endMs;
-      if (inSelectedMonth) {
-        paidInMonthAdm.add(key);
-      } else if (r.month_paid === currentYM) {
-        monthPaidElsewhere.add(key);
+      if (r.month_paid) {
+        const prev = receiptLatestByAdm.get(key) || '';
+        if (!prev || r.month_paid > prev) receiptLatestByAdm.set(key, r.month_paid);
       }
     });
 
     const out = [];
     students.forEach(s => {
       const key = String(s.adm_no);
-      const actualLastPaid = lastPaidMap[s.adm_no] || '';
-      const hasPaidForMonth = actualLastPaid === currentYM && !monthPaidElsewhere.has(key);
-      if (paidInMonthAdm.has(key) || hasPaidForMonth) {
+      const loggedLP = monthlyLogMap[key] || '';
+      const receiptLP = receiptLatestByAdm.get(key) || '';
+      if (loggedLP || receiptLP) {
+        const bestLP = loggedLP && receiptLP
+          ? (loggedLP > receiptLP ? loggedLP : receiptLP)
+          : (loggedLP || receiptLP);
         out.push({
           adm_no: s.adm_no,
           name: s.name,
           paidMonths: [],
-          lastPaid: actualLastPaid || currentYM
+          lastPaid: bestLP
         });
       }
     });
@@ -182,6 +242,7 @@ export default function FinanceModule({ onBack, user }) {
     setStudents(data || []);
     setAmountMap(aMap);
     setLastPaidMap(lpMap);
+    setOrigLastPaidMap({ ...lpMap });
     setLoading(false);
   }
 
@@ -197,6 +258,7 @@ export default function FinanceModule({ onBack, user }) {
     const nextYM = addOneMonth(currentLP);
 
     setLastPaidMap(prev => ({ ...prev, [s.adm_no]: nextYM }));
+    setOrigLastPaidMap(prev => ({ ...prev, [s.adm_no]: nextYM }));
     setMsg(`Recorded ${formatYM(nextYM)} (₹${amt}) for ${s.name}.`);
 
     await Promise.all([
@@ -207,7 +269,8 @@ export default function FinanceModule({ onBack, user }) {
         month_paid: nextYM,
         amount: amt,
         recorded_by: user?.name || 'Admin'
-      })
+      }),
+      updateMonthlyLog(selectedClass, autoYM, log => ({ ...log, [String(s.adm_no)]: nextYM }))
     ]);
   }
 
@@ -218,11 +281,16 @@ export default function FinanceModule({ onBack, user }) {
 
     const prevYM = subtractOneMonth(currentLP);
     setLastPaidMap(prev => ({ ...prev, [s.adm_no]: prevYM }));
+    setOrigLastPaidMap(prev => ({ ...prev, [s.adm_no]: prevYM }));
     setMsg(`Reverted ${formatYM(currentLP)} for ${s.name}. Last Paid is now ${formatYM(prevYM)}.`);
 
     await Promise.all([
       supabase.from('students').update({ last_paid_month: prevYM }).eq('adm_no', s.adm_no),
-      supabase.from('donation_receipts').delete().eq('adm_no', s.adm_no).eq('month_paid', currentLP)
+      supabase.from('donation_receipts').delete().eq('adm_no', s.adm_no).eq('month_paid', currentLP),
+      updateMonthlyLog(selectedClass, autoYM, log => {
+        if (log[String(s.adm_no)] === currentLP) delete log[String(s.adm_no)];
+        return log;
+      })
     ]);
   }
 
@@ -239,8 +307,23 @@ export default function FinanceModule({ onBack, user }) {
       last_paid_month: lastPaidMap[s.adm_no] || null
     }));
 
+    const changedEntries = students
+      .filter(s => {
+        const nextLP = lastPaidMap[s.adm_no] || '';
+        const prevLP = origLastPaidMap[s.adm_no] || '';
+        return nextLP && nextLP !== prevLP;
+      })
+      .map(s => ({ adm_no: String(s.adm_no), last_paid: lastPaidMap[s.adm_no] }));
+
     const { error } = await supabase.from('students').upsert(updates, { onConflict: 'adm_no' });
     if (!error) {
+      if (changedEntries.length > 0) {
+        await updateMonthlyLog(selectedClass, autoYM, log => {
+          changedEntries.forEach(c => { log[c.adm_no] = c.last_paid; });
+          return log;
+        });
+      }
+      setOrigLastPaidMap({ ...lastPaidMap });
       // Clean up ₹0 receipts and any receipts newer than each student's Last Paid Month
       await supabase.from('donation_receipts').delete().eq('class_name', selectedClass).lte('amount', 0);
       await Promise.all(
@@ -660,6 +743,33 @@ export default function FinanceModule({ onBack, user }) {
               Paid in {formatYM(currentYM)} ({monthlyPaidList.length})
             </button>
           </div>
+
+          {parentReportMode === 'paid_only' && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, padding: '8px 10px' }}>
+              <button
+                type="button"
+                onClick={importCurrentClassToMonthLog}
+                style={{
+                  padding: '6px 10px', borderRadius: 8, border: '1px solid #bbf7d0',
+                  background: '#f0fdf4', color: '#15803d', fontSize: 11, fontWeight: 700, cursor: 'pointer'
+                }}
+              >
+                + Add Current Saved Students to {formatYM(currentYM)} List
+              </button>
+              {Object.keys(monthlyLogMap).length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearMonthLog}
+                  style={{
+                    padding: '6px 9px', borderRadius: 8, border: '1px solid #fecaca',
+                    background: '#fef2f2', color: '#dc2626', fontSize: 11, fontWeight: 700, cursor: 'pointer'
+                  }}
+                >
+                  Clear Log
+                </button>
+              )}
+            </div>
+          )}
 
           <div id="nhia-parent-donation-report" style={{ background: '#fff', borderRadius: 14, border: '1px solid #cbd5e1', padding: 14 }}>
             <div style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: 8, marginBottom: 12 }}>
