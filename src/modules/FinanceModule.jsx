@@ -61,7 +61,17 @@ export default function FinanceModule({ onBack, user }) {
   const [campusReport, setCampusReport] = useState(null);
   const [myData, setMyData] = useState(null);
 
-  const currentYM = getCurrentYM();
+  const autoYM = getCurrentYM();
+  const [manualYM, setManualYM] = useState('');
+  const currentYM = manualYM || autoYM;
+  const [selYear, selMonth] = currentYM.split('-');
+  const yearOptions = (() => {
+    const cy = Number(autoYM.split('-')[0]);
+    return [cy - 2, cy - 1, cy, cy + 1].map(String);
+  })();
+  useEffect(() => {
+    if (!isStudent) generateCampusSummary();
+  }, [manualYM]);
 
   useEffect(() => {
     if (isStudent && user?.id) {
@@ -382,6 +392,73 @@ export default function FinanceModule({ onBack, user }) {
             {t.label}
           </button>
         ))}
+      </div>
+
+      {/* AS-OF MONTH SELECTOR (AUTO CURRENT MONTH + MANUAL OVERRIDE) */}
+      <div style={{
+        background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12,
+        padding: '8px 12px', display: 'flex', alignItems: 'center',
+        justifyContent: 'space-between', gap: 8, flexWrap: 'wrap'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#475569' }}>Pending As Of:</span>
+          <span style={{
+            fontSize: 10.5, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
+            background: manualYM ? '#fef3c7' : '#dcfce7',
+            color: manualYM ? '#b45309' : '#15803d'
+          }}>
+            {manualYM ? 'Manual' : 'Auto'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <select
+            value={selMonth}
+            onChange={e => {
+              const nextYM = `${selYear}-${e.target.value}`;
+              setManualYM(nextYM === autoYM ? '' : nextYM);
+            }}
+            style={{
+              padding: '5px 8px', borderRadius: 8, border: '1px solid #cbd5e1',
+              background: '#f8fafc', fontSize: 12, fontWeight: 700, color: '#0f172a'
+            }}
+          >
+            {MONTH_NAMES.map((mName, idx) => (
+              <option key={mName} value={String(idx + 1).padStart(2, '0')}>
+                {mName}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selYear}
+            onChange={e => {
+              const nextYM = `${e.target.value}-${selMonth}`;
+              setManualYM(nextYM === autoYM ? '' : nextYM);
+            }}
+            style={{
+              padding: '5px 8px', borderRadius: 8, border: '1px solid #cbd5e1',
+              background: '#f8fafc', fontSize: 12, fontWeight: 700, color: '#0f172a'
+            }}
+          >
+            {yearOptions.map(y => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+
+          {manualYM && (
+            <button
+              type="button"
+              onClick={() => setManualYM('')}
+              style={{
+                padding: '5px 9px', borderRadius: 8, border: '1px solid #bfdbfe',
+                background: '#eff6ff', color: '#1d4ed8', fontSize: 11, fontWeight: 800, cursor: 'pointer'
+              }}
+            >
+              Auto ({formatYM(autoYM)})
+            </button>
+          )}
+        </div>
       </div>
 
       {msg && (
