@@ -50,6 +50,20 @@ export default function ReportsModule({ onBack }) {
     return useRaw ? 100 : examMaxMarks.w1_w4;
   };
 
+  const isCceSubject = (s) => {
+    const u = String(s || '').toUpperCase();
+    return !u.includes('HIFZ') && !u.includes('MIDTERM') && !u.includes('HALF YEARLY') && !u.includes('ANNUAL');
+  };
+
+  const getActiveExamScaleLabel = () => {
+    if (examTypeFilter === 'HALF_YEARLY') return `Out of ${examMaxMarks.half_yearly}`;
+    if (examTypeFilter === 'ANNUAL') return `Out of ${examMaxMarks.annual}`;
+    if (examTypeFilter === 'MIDTERM') return `Out of ${examMaxMarks.midterm}`;
+    if (examTypeFilter === 'HIFZ') return `Out of ${examMaxMarks.hifz}`;
+    if (examTypeFilter === 'ALL') return markScale === '30' ? 'Configured Max Marks' : 'Raw / Configured Max Marks';
+    return markScale === '30' ? `Out of ${examMaxMarks.w1_w4} (Converted)` : 'Out of 100 (Raw)';
+  };
+
   const [tab, setTab] = useState('class'); // performance | class | pending
   const [loading, setLoading] = useState(false);
 
@@ -459,13 +473,13 @@ export default function ReportsModule({ onBack }) {
                 >
                   <option value="ALL">📊 All Subjects (Consolidated Report)</option>
                   {getFilteredSubjects().map(sub => (
-                    <option key={sub} value={sub}>📝 {sub} — Detailed (W1, W2, W3, W4 & Out of 30)</option>
+                    <option key={sub} value={sub}>📝 {sub} — {isCceSubject(sub) ? `Detailed (W1–W4 & Out of ${examMaxMarks.w1_w4})` : `Out of ${getSubMax(sub)}`}</option>
                   ))}
                 </select>
               </div>
 
-              {/* Scale Toggle (Only for Consolidated View) */}
-              {selectedSubject === 'ALL' && (
+              {/* Scale Toggle (Only for CCE Consolidated View) */}
+              {selectedSubject === 'ALL' && (examTypeFilter === 'CCE' || examTypeFilter === 'ALL') && (
                 <div style={{ display: 'flex', background: '#f1f5f9', padding: 4, borderRadius: 10, border: '1px solid #e2e8f0', gap: 4 }}>
                   <button
                     onClick={() => setMarkScale('30')}
@@ -490,8 +504,8 @@ export default function ReportsModule({ onBack }) {
                   </div>
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#2563eb', marginTop: 2 }}>
                     Class: {classReport.className} • {selectedSubject === 'ALL'
-                      ? (markScale === '30' ? 'Out of 30 (Converted)' : 'Out of 100 (Raw)')
-                      : 'W1–W4 Breakdown + Total (100) + Out of 30'}
+                      ? getActiveExamScaleLabel()
+                      : (isCceSubject(selectedSubject) ? `W1–W4 Breakdown + Total (100) + Out of ${examMaxMarks.w1_w4}` : `Mark Sheet (Out of ${getSubMax(selectedSubject)})`)}
                   </div>
                 </div>
 
@@ -550,7 +564,7 @@ export default function ReportsModule({ onBack }) {
                         <th style={{ padding: 7, border: '1px solid #334155' }}>W3 (25)</th>
                         <th style={{ padding: 7, border: '1px solid #334155' }}>W4 (40)</th>
                         <th style={{ padding: 7, border: '1px solid #334155' }}>Total (100)</th>
-                        <th style={{ padding: 7, border: '1px solid #334155', background: '#1d4ed8' }}>Out of 30</th>
+                        <th style={{ padding: 7, border: '1px solid #334155', background: '#1d4ed8' }}>Out of {getSubMax(selectedSubject)}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -593,7 +607,7 @@ export default function ReportsModule({ onBack }) {
                   } else {
                     downloadCSV(
                       `Class_${classReport.className}_${selectedSubject}_W1_W4.csv`,
-                      ['Roll No', 'Adm No', 'Student Name', 'W1 (15)', 'W2 (20)', 'W3 (25)', 'W4 (40)', 'Total (100)', 'Out of 30'],
+                      ['Roll No', 'Adm No', 'Student Name', 'W1 (15)', 'W2 (20)', 'W3 (25)', 'W4 (40)', 'Total (100)', `Out of ${getSubMax(selectedSubject)}`],
                       classReport.rows.map(r => {
                         const d = r.detailMap[selectedSubject] || {};
                         return [r.roll, r.adm_no, r.name, d.w1 ?? 'Pending', d.w2 ?? 'Pending', d.w3 ?? 'Pending', d.w4 ?? 'Pending', d.total ?? 'Pending', d.final30 ?? 'Pending'];
