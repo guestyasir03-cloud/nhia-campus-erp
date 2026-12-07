@@ -199,6 +199,7 @@ export default function CollectionsModule({ onBack, user }) {
   const [reportDriveId, setReportDriveId] = useState('');
   const [reportScopeFilter, setReportScopeFilter] = useState('ALL'); // ALL | admin | class
   const [reportView, setReportView] = useState('summary'); // summary | participants | unpaid | receipts
+  const [reportClassFilter, setReportClassFilter] = useState('ALL');
   const [reportParticipants, setReportParticipants] = useState([]);
   const [reportPayments, setReportPayments] = useState([]);
 
@@ -836,9 +837,24 @@ export default function CollectionsModule({ onBack, user }) {
     }));
   }, [reportParticipants, reportPaidMap]);
 
+  const reportGroupOptions = useMemo(() => {
+    const vals = [...new Set(reportEnriched.map(p => p.group_name).filter(Boolean))];
+    return reportDrive?.audience === 'students' ? sortClassList(vals) : vals.sort();
+  }, [reportEnriched, reportDrive]);
+
+  const reportActiveList = useMemo(() => {
+    if (reportClassFilter === 'ALL') return reportEnriched;
+    return reportEnriched.filter(p => p.group_name === reportClassFilter);
+  }, [reportEnriched, reportClassFilter]);
+
+  const reportActivePayments = useMemo(() => {
+    if (reportClassFilter === 'ALL') return reportPayments;
+    return reportPayments.filter(r => r.group_name === reportClassFilter);
+  }, [reportPayments, reportClassFilter]);
+
   const reportStats = useMemo(() => {
     let eligible = 0, paid = 0, partial = 0, unpaid = 0, expected = 0, collected = 0, remaining = 0;
-    reportEnriched.forEach(p => {
+    reportActiveList.forEach(p => {
       if (!p.is_exempted) eligible += 1;
       if (['Paid', 'Excess'].includes(p.status)) paid += 1;
       else if (p.status === 'Partial') partial += 1;
@@ -847,8 +863,9 @@ export default function CollectionsModule({ onBack, user }) {
       collected += p.paid;
       if (p.remaining > 0) remaining += p.remaining;
     });
-    return { eligible, paid, partial, unpaid, expected, collected, remaining };
-  }, [reportEnriched]);
+    const pct = expected > 0 ? Math.round((collected / expected) * 100) : (eligible > 0 ? Math.round((paid / eligible) * 100) : 0);
+    return { eligible, paid, partial, unpaid, expected, collected, remaining, pct };
+  }, [reportActiveList]);
 
   const reportGroupSummary = useMemo(() => {
     const map = {};
@@ -876,8 +893,8 @@ export default function CollectionsModule({ onBack, user }) {
   }, [reportEnriched, reportDrive]);
 
   const reportUnpaidRows = useMemo(
-    () => reportEnriched.filter(p => !p.is_exempted && p.remaining > 0),
-    [reportEnriched]
+    () => reportActiveList.filter(p => !p.is_exempted && p.remaining > 0),
+    [reportActiveList]
   );
 
   function copyReportWhatsApp() {
@@ -896,7 +913,7 @@ export default function CollectionsModule({ onBack, user }) {
       });
     } else {
       text += `Participants List (Paid: ${reportStats.paid}, Unpaid: ${reportStats.unpaid})\n\n`;
-      reportEnriched.forEach((p, i) => {
+      reportActiveList.forEach((p, i) => {
         text += `${i + 1}. ${p.name} (${p.group_name}) - Paid: ${fmtRs(p.paid)} | Bal: ${fmtRs(Math.max(0, p.remaining))} [${p.status}]\n`;
       });
     }
@@ -910,9 +927,9 @@ export default function CollectionsModule({ onBack, user }) {
     if (reportView === 'summary') {
       tableHtml = `<table><thead><tr><th>Class / Role</th><th>Eligible</th><th>Paid</th><th>Partial</th><th>Unpaid</th><th>Expected</th><th>Collected</th><th>Balance</th><th>%</th></tr></thead><tbody>${reportGroupSummary.map(g => `<tr><td>${g.group}</td><td>${g.eligible}</td><td>${g.paid}</td><td>${g.partial}</td><td>${g.unpaid}</td><td>${fmtRs(g.expected)}</td><td>${fmtRs(g.collected)}</td><td>${fmtRs(g.remaining)}</td><td>${g.pct}%</td></tr>`).join('')}</tbody></table>`;
     } else if (reportView === 'receipts') {
-      tableHtml = `<table><thead><tr><th>Receipt No</th><th>Date</th><th class="left">Name</th><th>Class</th><th>Mode</th><th>Amount</th></tr></thead><tbody>${reportPayments.map(r => `<tr><td>${r.receipt_no}</td><td>${r.payment_date}</td><td class="left">${r.participant_name}</td><td>${r.group_name}</td><td>${r.payment_mode}</td><td>${fmtRs(r.amount)}</td></tr>`).join('')}</tbody></table>`;
+      tableHtml = `<table><thead><tr><th>Receipt No</th><th>Date</th><th class="left">Name</th><th>Class</th><th>Mode</th><th>Amount</th></tr></thead><tbody>${reportActivePayments.map(r => `<tr><td>${r.receipt_no}</td><td>${r.payment_date}</td><td class="left">${r.participant_name}</td><td>${r.group_name}</td><td>${r.payment_mode}</td><td>${fmtRs(r.amount)}</td></tr>`).join('')}</tbody></table>`;
     } else {
-      const list = reportView === 'unpaid' ? reportUnpaidRows : reportEnriched;
+      const list = reportView === 'unpaid' ? reportUnpaidRows : reportActiveList;
       tableHtml = `<table><thead><tr><th>Sl</th><th>ID</th><th class="left">Name</th><th>Class</th><th>Expected</th><th>Paid</th><th>Balance</th><th>Status</th></tr></thead><tbody>${list.map((p, i) => `<tr><td>${i + 1}</td><td>${p.participant_id}</td><td class="left">${p.name}</td><td>${p.group_name}</td><td>${fmtRs(p.expected)}</td><td>${fmtRs(p.paid)}</td><td>${fmtRs(Math.max(0, p.remaining))}</td><td>${p.status}</td></tr>`).join('')}</tbody></table>`;
     }
 
@@ -945,10 +962,10 @@ export default function CollectionsModule({ onBack, user }) {
       downloadCSV(
         `${reportDrive.code}_Receipts.csv`,
         ['Receipt No', 'Date', 'ID', 'Name', 'Class/Role', 'Mode', 'Amount', 'Reference', 'Remarks', 'Recorded By'],
-        reportPayments.map(r => [r.receipt_no, r.payment_date, r.participant_id, r.participant_name, r.group_name, r.payment_mode, r.amount, r.reference_no, r.remarks, r.recorded_by])
+        reportActivePayments.map(r => [r.receipt_no, r.payment_date, r.participant_id, r.participant_name, r.group_name, r.payment_mode, r.amount, r.reference_no, r.remarks, r.recorded_by])
       );
     } else {
-      const list = reportView === 'unpaid' ? reportUnpaidRows : reportEnriched;
+      const list = reportView === 'unpaid' ? reportUnpaidRows : reportActiveList;
       downloadCSV(
         `${reportDrive.code}_${reportView}.csv`,
         ['Sl', 'ID', 'Name', 'Class/Role', 'Expected', 'Paid', 'Remaining', 'Status'],
@@ -1179,15 +1196,20 @@ export default function CollectionsModule({ onBack, user }) {
         </div>
       )}
 
-      {/* 5 PRACTICAL SUB-TABS */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', background: '#e2e8f0', padding: 4, borderRadius: 12, gap: 3 }}>
-        {[
-          { id: 'collect', label: 'Collect' },
-          { id: 'create', label: '+ New' },
-          { id: 'reports', label: 'Reports' },
-          { id: 'history', label: 'History' },
-          { id: 'manage', label: 'Manage' }
-        ].map(t => (
+      {/* ROLE-BASED SUB-TABS (Admin: 4 tabs | Class Teacher: Collect & Reports only) */}
+      <div style={{ display: 'grid', gridTemplateColumns: isAdmin ? 'repeat(4, 1fr)' : 'repeat(2, 1fr)', background: '#e2e8f0', padding: 4, borderRadius: 12, gap: 3 }}>
+        {(isAdmin
+          ? [
+              { id: 'collect', label: 'Collect' },
+              { id: 'create', label: '+ New' },
+              { id: 'reports', label: 'Reports' },
+              { id: 'manage', label: 'Manage' }
+            ]
+          : [
+              { id: 'collect', label: 'Collect' },
+              { id: 'reports', label: 'Reports' }
+            ]
+        ).map(t => (
           <button
             key={t.id}
             onClick={() => { setTab(t.id); setMsg(''); }}
@@ -1738,52 +1760,53 @@ export default function CollectionsModule({ onBack, user }) {
       {tab === 'reports' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ background: '#fff', padding: 12, borderRadius: 14, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {[
-                { id: 'ALL', label: 'All Drives' },
-                { id: 'admin', label: 'Admin Assigned' },
-                { id: 'class', label: 'Class Drives' }
-              ].map(f => (
-                <button
-                  key={f.id}
-                  onClick={() => setReportScopeFilter(f.id)}
-                  style={{
-                    flex: 1, padding: '6px 4px', borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    border: reportScopeFilter === f.id ? '1.5px solid #2e44d2' : '1px solid #e2e8f0',
-                    background: reportScopeFilter === f.id ? '#eef2ff' : '#f8fafc',
-                    color: reportScopeFilter === f.id ? '#2e44d2' : '#475569'
-                  }}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
+            <label style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Collection Drive</label>
             <select
               value={reportDriveId}
-              onChange={e => setReportDriveId(e.target.value)}
+              onChange={e => { setReportDriveId(e.target.value); setReportClassFilter('ALL'); }}
               style={{ width: '100%', padding: 10, borderRadius: 10, border: '1px solid #cbd5e1', fontWeight: 700, fontSize: 13 }}
             >
               <option value="">Select Collection Drive</option>
-              {reportFilteredDrives.map(d => (
+              {visibleDrives.map(d => (
                 <option key={d.id} value={d.id}>
                   [{statusBadgeStyle(getEffectiveStatus(d)).label}] {d.title} ({d.code})
                 </option>
               ))}
             </select>
+
+            {reportDrive && reportGroupOptions.length > 1 && (
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Filter by Class / Group</label>
+                <select
+                  value={reportClassFilter}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setReportClassFilter(val);
+                    if (val !== 'ALL' && reportView === 'summary') setReportView('participants');
+                    if (val === 'ALL' && reportView === 'participants' && isAdmin) setReportView('summary');
+                  }}
+                  style={{ width: '100%', padding: 9, borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 800, fontSize: 12.5, marginTop: 3 }}
+                >
+                  <option value="ALL">All Classes ({reportGroupOptions.length}) — Full Summary</option>
+                  {reportGroupOptions.map(g => (
+                    <option key={g} value={g}>Class {g} — Student-wise Breakdown</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {reportDrive && (
             <>
-              {/* 6 Summary Cards */}
+              {/* 6 Live Summary Cards (Auto-updates for Selected Class or All Classes) */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
                 {[
-                  { l: 'Eligible', v: reportStats.eligible, c: '#0f172a' },
+                  { l: reportClassFilter === 'ALL' ? 'Total Eligible' : `${reportClassFilter} Eligible`, v: reportStats.eligible, c: '#0f172a' },
                   { l: 'Paid / Partial', v: `${reportStats.paid} / ${reportStats.partial}`, c: '#15803d' },
                   { l: 'Unpaid', v: reportStats.unpaid, c: '#dc2626' },
-                  { l: 'Expected', v: fmtRs(reportStats.expected), c: '#0f172a' },
-                  { l: 'Collected', v: fmtRs(reportStats.collected), c: '#15803d' },
-                  { l: 'Remaining', v: fmtRs(reportStats.remaining), c: '#dc2626' }
+                  { l: 'Total Expected', v: fmtRs(reportStats.expected), c: '#0f172a' },
+                  { l: 'Total Collected', v: fmtRs(reportStats.collected), c: '#15803d' },
+                  { l: 'Total Balance', v: fmtRs(reportStats.remaining), c: '#dc2626' }
                 ].map(card => (
                   <div key={card.l} style={{ background: '#fff', padding: 10, borderRadius: 11, border: '1px solid #e2e8f0', textAlign: 'center' }}>
                     <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>{card.l}</div>
@@ -1792,13 +1815,13 @@ export default function CollectionsModule({ onBack, user }) {
                 ))}
               </div>
 
-              {/* 4 View Switcher */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, background: '#e2e8f0', padding: 4, borderRadius: 10 }}>
+              {/* Clean View Switcher */}
+              <div style={{ display: 'grid', gridTemplateColumns: isAdmin && reportClassFilter === 'ALL' ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)', gap: 4, background: '#e2e8f0', padding: 4, borderRadius: 10 }}>
                 {[
-                  { id: 'summary', label: 'Summary' },
-                  { id: 'participants', label: 'All List' },
-                  { id: 'unpaid', label: `Unpaid (${reportUnpaidRows.length})` },
-                  { id: 'receipts', label: `Receipts (${reportPayments.length})` }
+                  ...(isAdmin && reportClassFilter === 'ALL' ? [{ id: 'summary', label: 'Class Summary' }] : []),
+                  { id: 'participants', label: `Students (${reportActiveList.length})` },
+                  { id: 'unpaid', label: `Balance (${reportUnpaidRows.length})` },
+                  { id: 'receipts', label: `Receipts (${reportActivePayments.length})` }
                 ].map(v => (
                   <button
                     key={v.id}
@@ -1820,73 +1843,59 @@ export default function CollectionsModule({ onBack, user }) {
                 <div style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: 7, marginBottom: 10 }}>
                   <div style={{ fontSize: 14, fontWeight: 900, color: '#0f172a' }}>NOORUL HIDAYA ISLAMIC ACADEMY</div>
                   <div style={{ fontSize: 11.5, fontWeight: 700, color: '#2e44d2', marginTop: 2 }}>
-                    {reportDrive.title} ({reportDrive.code}) • {reportView.toUpperCase()}
+                    {reportDrive.title} ({reportDrive.code}) • {reportClassFilter === 'ALL' ? 'ALL CLASSES' : `CLASS ${reportClassFilter}`}
                   </div>
                 </div>
 
-                {reportView === 'summary' && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap', textAlign: 'center' }}>
-                    <thead style={{ background: '#1e293b', color: '#fff' }}>
-                      <tr>
-                        <th style={{ padding: 6 }}>Class/Role</th>
-                        <th style={{ padding: 6 }}>Elig</th>
-                        <th style={{ padding: 6 }}>Paid</th>
-                        <th style={{ padding: 6 }}>Unpd</th>
-                        <th style={{ padding: 6 }}>Exp</th>
-                        <th style={{ padding: 6 }}>Coll</th>
-                        <th style={{ padding: 6 }}>Bal</th>
-                        <th style={{ padding: 6 }}>%</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reportGroupSummary.map(g => (
-                        <tr key={g.group} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                          <td style={{ padding: 6, fontWeight: 800 }}>{g.group}</td>
-                          <td style={{ padding: 6 }}>{g.eligible}</td>
-                          <td style={{ padding: 6, color: '#15803d', fontWeight: 700 }}>{g.paid}</td>
-                          <td style={{ padding: 6, color: '#dc2626', fontWeight: 700 }}>{g.unpaid}</td>
-                          <td style={{ padding: 6 }}>{g.expected}</td>
-                          <td style={{ padding: 6, color: '#15803d', fontWeight: 700 }}>{g.collected}</td>
-                          <td style={{ padding: 6, color: g.remaining > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>{g.remaining}</td>
-                          <td style={{ padding: 6, fontWeight: 800 }}>{g.pct}%</td>
+                {reportView === 'summary' && isAdmin && reportClassFilter === 'ALL' ? (
+                  <>
+                    <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 6, textAlign: 'center' }}>
+                      Tap any class row to open student-wise paid & balance list
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap', textAlign: 'center' }}>
+                      <thead style={{ background: '#1e293b', color: '#fff' }}>
+                        <tr>
+                          <th style={{ padding: 6 }}>Class</th>
+                          <th style={{ padding: 6 }}>Elig</th>
+                          <th style={{ padding: 6 }}>Paid</th>
+                          <th style={{ padding: 6 }}>Unpd</th>
+                          <th style={{ padding: 6 }}>Exp</th>
+                          <th style={{ padding: 6 }}>Coll</th>
+                          <th style={{ padding: 6 }}>Bal</th>
+                          <th style={{ padding: 6 }}>%</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-
-                {(reportView === 'participants' || reportView === 'unpaid') && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
-                    <thead style={{ background: '#1e293b', color: '#fff' }}>
-                      <tr>
-                        <th style={{ padding: 6 }}>Sl</th>
-                        <th style={{ padding: 6, textAlign: 'left' }}>Name</th>
-                        <th style={{ padding: 6 }}>Class</th>
-                        <th style={{ padding: 6 }}>Exp</th>
-                        <th style={{ padding: 6 }}>Paid</th>
-                        <th style={{ padding: 6 }}>Bal</th>
-                        <th style={{ padding: 6 }}>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(reportView === 'unpaid' ? reportUnpaidRows : reportEnriched).map((p, i) => (
-                        <tr key={p.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                          <td style={{ padding: 6, textAlign: 'center', color: '#64748b' }}>{i + 1}</td>
-                          <td style={{ padding: 6, fontWeight: 700 }}>{p.name} <span style={{ color: '#64748b', fontWeight: 500 }}>({p.participant_id})</span></td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>{p.group_name}</td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>{p.expected}</td>
-                          <td style={{ padding: 6, textAlign: 'center', color: '#15803d', fontWeight: 700 }}>{p.paid}</td>
-                          <td style={{ padding: 6, textAlign: 'center', color: p.remaining > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>{Math.max(0, p.remaining)}</td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>
-                            <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: p.bg, color: p.color }}>{p.status}</span>
-                          </td>
+                      </thead>
+                      <tbody>
+                        {reportGroupSummary.map(g => (
+                          <tr
+                            key={g.group}
+                            onClick={() => { setReportClassFilter(g.group); setReportView('participants'); }}
+                            style={{ borderBottom: '1px solid #e2e8f0', cursor: 'pointer' }}
+                          >
+                            <td style={{ padding: 7, fontWeight: 800, color: '#2e44d2', textDecoration: 'underline' }}>{g.group}</td>
+                            <td style={{ padding: 7 }}>{g.eligible}</td>
+                            <td style={{ padding: 7, color: '#15803d', fontWeight: 700 }}>{g.paid}</td>
+                            <td style={{ padding: 7, color: '#dc2626', fontWeight: 700 }}>{g.unpaid}</td>
+                            <td style={{ padding: 7 }}>{g.expected}</td>
+                            <td style={{ padding: 7, color: '#15803d', fontWeight: 700 }}>{g.collected}</td>
+                            <td style={{ padding: 7, color: g.remaining > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>{g.remaining}</td>
+                            <td style={{ padding: 7, fontWeight: 800 }}>{g.pct}%</td>
+                          </tr>
+                        ))}
+                        <tr style={{ background: '#f1f5f9', fontWeight: 900, borderTop: '2px solid #1e293b' }}>
+                          <td style={{ padding: 7 }}>TOTAL</td>
+                          <td style={{ padding: 7 }}>{reportStats.eligible}</td>
+                          <td style={{ padding: 7, color: '#15803d' }}>{reportStats.paid}</td>
+                          <td style={{ padding: 7, color: '#dc2626' }}>{reportStats.unpaid}</td>
+                          <td style={{ padding: 7 }}>{reportStats.expected}</td>
+                          <td style={{ padding: 7, color: '#15803d' }}>{reportStats.collected}</td>
+                          <td style={{ padding: 7, color: '#dc2626' }}>{reportStats.remaining}</td>
+                          <td style={{ padding: 7 }}>{reportStats.pct}%</td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-
-                {reportView === 'receipts' && (
+                      </tbody>
+                    </table>
+                  </>
+                ) : reportView === 'receipts' ? (
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
                     <thead style={{ background: '#1e293b', color: '#fff' }}>
                       <tr>
@@ -1899,20 +1908,60 @@ export default function CollectionsModule({ onBack, user }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {reportPayments.map(r => (
-                        <tr key={r.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                          <td style={{ padding: 6, fontWeight: 700 }}>{r.receipt_no}</td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_date}</td>
-                          <td style={{ padding: 6, fontWeight: 700 }}>{r.participant_name} <span style={{ color: '#64748b', fontWeight: 500 }}>({r.group_name})</span></td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_mode}</td>
-                          <td style={{ padding: 6, textAlign: 'center', fontWeight: 800, color: '#15803d' }}>{fmtRs(r.amount)}</td>
+                      {reportActivePayments.length === 0 ? (
+                        <tr><td colSpan={6} style={{ padding: 14, textAlign: 'center', color: '#64748b' }}>No receipts recorded yet.</td></tr>
+                      ) : (
+                        reportActivePayments.map(r => (
+                          <tr key={r.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                            <td style={{ padding: 6, fontWeight: 700 }}>{r.receipt_no}</td>
+                            <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_date}</td>
+                            <td style={{ padding: 6, fontWeight: 700 }}>{r.participant_name} <span style={{ color: '#64748b', fontWeight: 500 }}>({r.group_name})</span></td>
+                            <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_mode}</td>
+                            <td style={{ padding: 6, textAlign: 'center', fontWeight: 800, color: '#15803d' }}>{fmtRs(r.amount)}</td>
+                            <td style={{ padding: 6, textAlign: 'center' }}>
+                              <button onClick={() => printReceiptA4(r, reportDrive)} style={{ border: 'none', background: '#eef2ff', color: '#2e44d2', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
+                                Print
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
+                    <thead style={{ background: '#1e293b', color: '#fff' }}>
+                      <tr>
+                        <th style={{ padding: 6 }}>Sl</th>
+                        <th style={{ padding: 6, textAlign: 'left' }}>Student Name</th>
+                        <th style={{ padding: 6 }}>Class</th>
+                        <th style={{ padding: 6 }}>Expected</th>
+                        <th style={{ padding: 6 }}>Paid</th>
+                        <th style={{ padding: 6 }}>Balance</th>
+                        <th style={{ padding: 6 }}>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(reportView === 'unpaid' ? reportUnpaidRows : reportActiveList).map((p, i) => (
+                        <tr key={p.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                          <td style={{ padding: 6, textAlign: 'center', color: '#64748b' }}>{i + 1}</td>
+                          <td style={{ padding: 6, fontWeight: 700 }}>{p.name} <span style={{ color: '#64748b', fontWeight: 500 }}>({p.participant_id})</span></td>
+                          <td style={{ padding: 6, textAlign: 'center' }}>{p.group_name}</td>
+                          <td style={{ padding: 6, textAlign: 'center' }}>{p.expected}</td>
+                          <td style={{ padding: 6, textAlign: 'center', color: '#15803d', fontWeight: 700 }}>{p.paid}</td>
+                          <td style={{ padding: 6, textAlign: 'center', color: p.remaining > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>{Math.max(0, p.remaining)}</td>
                           <td style={{ padding: 6, textAlign: 'center' }}>
-                            <button onClick={() => printReceiptA4(r, reportDrive)} style={{ border: 'none', background: '#eef2ff', color: '#2e44d2', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
-                              Print
-                            </button>
+                            <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: p.bg, color: p.color }}>{p.status}</span>
                           </td>
                         </tr>
                       ))}
+                      <tr style={{ background: '#f1f5f9', fontWeight: 900, borderTop: '2px solid #1e293b' }}>
+                        <td colSpan={3} style={{ padding: 7, textAlign: 'right' }}>TOTAL</td>
+                        <td style={{ padding: 7, textAlign: 'center' }}>{reportStats.expected}</td>
+                        <td style={{ padding: 7, textAlign: 'center', color: '#15803d' }}>{reportStats.collected}</td>
+                        <td style={{ padding: 7, textAlign: 'center', color: '#dc2626' }}>{reportStats.remaining}</td>
+                        <td style={{ padding: 7, textAlign: 'center' }}>{reportStats.pct}%</td>
+                      </tr>
                     </tbody>
                   </table>
                 )}
@@ -1928,8 +1977,8 @@ export default function CollectionsModule({ onBack, user }) {
               </button>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
                 <button onClick={printReportA4} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#0f172a', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>Print A4</button>
-                <button onClick={() => exportReportPDF('nhia-collection-report-box', `${reportDrive.code}_${reportView}.pdf`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>PDF</button>
-                <button onClick={() => exportReportJPEG('nhia-collection-report-box', `${reportDrive.code}_${reportView}.jpg`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>JPEG</button>
+                <button onClick={() => exportReportPDF('nhia-collection-report-box', `${reportDrive.code}_${reportClassFilter}_${reportView}.pdf`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>PDF</button>
+                <button onClick={() => exportReportJPEG('nhia-collection-report-box', `${reportDrive.code}_${reportClassFilter}_${reportView}.jpg`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>JPEG</button>
                 <button onClick={exportReportCSV} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>Excel</button>
               </div>
             </>
