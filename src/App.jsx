@@ -12,6 +12,7 @@ const ExamsModule = lazy(() => import('./modules/ExamsModule'));
 const ExamClearanceModule = lazy(() => import('./modules/ExamClearanceModule'));
 const AttendanceModule = lazy(() => import('./modules/AttendanceModule'));
 const FinanceModule = lazy(() => import('./modules/FinanceModule'));
+const CollectionsModule = lazy(() => import('./modules/CollectionsModule'));
 const ActivityModule = lazy(() => import('./modules/ActivityModule'));
 const SyllabusModule = lazy(() => import('./modules/SyllabusModule'));
 const StaffAppraisalModule = lazy(() => import('./modules/StaffAppraisalModule'));
@@ -41,6 +42,7 @@ const DEFAULT_MODULES = [
     { id: 'gadgets', name: 'Gadget Registry', icon: 'Calendar', visible_roles: ['admin', 'principal', 'coordinator', 'teacher', 'student'], is_active: true },
   { id: 'students', name: 'Students', icon: 'Users', visible_roles: ['admin', 'principal', 'coordinator', 'teacher'], is_active: true },
   { id: 'finance', name: 'Finance', icon: 'Wallet', visible_roles: ['admin', 'principal', 'coordinator', 'teacher', 'student'], is_active: true },
+  { id: 'collections', name: 'Collections', icon: 'Wallet', visible_roles: ['admin', 'principal', 'coordinator', 'teacher', 'student'], is_active: true },
   { id: 'activity', name: 'Activity Points', icon: 'Star', visible_roles: ['admin', 'principal', 'coordinator', 'teacher', 'student'], is_active: true },
   { id: 'syllabus', name: 'Syllabus', icon: 'BookOpen', visible_roles: ['admin', 'principal', 'coordinator', 'teacher', 'student'], is_active: true },
   { id: 'appraisal', name: 'Staff Appraisal', icon: 'Award', visible_roles: ['admin', 'principal', 'coordinator', 'teacher'], is_active: true },
@@ -58,6 +60,7 @@ const SUB_MENUS = {
   attendance: ['Monthly register', 'Class-wise attendance', 'Attendance percentage', 'Pending alerts', 'Campus analysis'],
   students: ['Student directory', 'Add student', 'Admission numbers', 'Student profile', 'Bulk import'],
   finance: ['Student ledger', 'Class ledger', 'Donation entry', 'Monthly collection (Apr–Mar)', 'Financial reports'],
+  collections: ['Bulk & counter entry', 'Admin assign & class drives', 'Unpaid reports', 'Student history', 'Due date & archive'],
   activity: ['Single entry', 'Class-wise bulk entry', 'Reasons and categories', 'Class ranking', 'Discipline report']
 };
 
@@ -156,6 +159,18 @@ export default function App() {
   }, []);
 
 
+
+  useEffect(() => {
+    setModules(prev => {
+      if (!Array.isArray(prev) || prev.some(m => m.id === 'collections')) return prev;
+      const colMod = DEFAULT_MODULES.find(m => m.id === 'collections');
+      if (!colMod) return prev;
+      const fIdx = prev.findIndex(m => m.id === 'finance');
+      const next = [...prev];
+      next.splice(fIdx >= 0 ? fIdx + 1 : next.length, 0, colMod);
+      return next;
+    });
+  }, [modules.length]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -526,6 +541,8 @@ export default function App() {
           <FeedbackModule onBack={() => setActiveModule(null)} user={user} />
         ) : activeModule === 'finance' ? (
           <FinanceModule onBack={() => setActiveModule(null)} user={user} />
+        ) : activeModule === 'collections' ? (
+          <CollectionsModule onBack={() => setActiveModule(null)} user={user} />
         ) : activeModule === 'activity' ? (
           <ActivityModule onBack={() => setActiveModule(null)} user={user} />
         ) : activeModule === 'syllabus' ? (
