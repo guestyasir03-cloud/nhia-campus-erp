@@ -1449,7 +1449,7 @@ export default function CollectionsModule({ onBack, user }) {
               <option value="">Select Active Collection</option>
               {activeCollectDrives.map(d => (
                 <option key={d.id} value={d.id}>
-                  [{d.scope === 'admin' ? 'Admin' : 'Class'}] {d.title} ({d.code}) — {fmtRs(d.default_amount)}
+                  {d.title} — {fmtRs(d.default_amount)}
                 </option>
               ))}
             </select>
@@ -1986,7 +1986,7 @@ export default function CollectionsModule({ onBack, user }) {
               <option value="">Select Collection Drive</option>
               {visibleDrives.map(d => (
                 <option key={d.id} value={d.id}>
-                  [{statusBadgeStyle(getEffectiveStatus(d)).label}] {d.title} ({d.code})
+                  {d.title} — {fmtRs(d.default_amount)}
                 </option>
               ))}
             </select>
