@@ -202,6 +202,12 @@ export default function CollectionsModule({ onBack, user }) {
   const [reportClassFilter, setReportClassFilter] = useState('ALL');
   const [reportParticipants, setReportParticipants] = useState([]);
   const [reportPayments, setReportPayments] = useState([]);
+  const [editingReceipt, setEditingReceipt] = useState(null);
+  const [editRecAmt, setEditRecAmt] = useState('');
+  const [editRecDate, setEditRecDate] = useState('');
+  const [editRecMode, setEditRecMode] = useState('Cash');
+  const [editRecRef, setEditRecRef] = useState('');
+  const [editRecRemarks, setEditRecRemarks] = useState('');
 
   // History state
   const [histAudience, setHistAudience] = useState('students');
@@ -896,6 +902,72 @@ export default function CollectionsModule({ onBack, user }) {
     () => reportActiveList.filter(p => !p.is_exempted && p.remaining > 0),
     [reportActiveList]
   );
+
+  function openEditReceipt(r) {
+    if (!isAdmin) return;
+    setEditingReceipt(r);
+    setEditRecAmt(String(r.amount ?? ''));
+    setEditRecDate(r.payment_date || todayISO());
+    setEditRecMode(r.payment_mode || 'Cash');
+    setEditRecRef(r.reference_no || '');
+    setEditRecRemarks(r.remarks || '');
+  }
+
+  async function handleSaveReceiptEdit() {
+    if (!isAdmin || !editingReceipt) return;
+    const newAmt = Number(editRecAmt);
+    if (!newAmt || newAmt <= 0) return alert('Enter a valid amount greater than 0.');
+    setLoading(true);
+    const { error } = await supabase
+      .from('collection_payments')
+      .update({
+        amount: newAmt,
+        payment_date: editRecDate || editingReceipt.payment_date,
+        payment_mode: editRecMode || 'Cash',
+        reference_no: editRecRef.trim(),
+        remarks: editRecRemarks.trim()
+      })
+      .eq('id', editingReceipt.id);
+
+    if (error) {
+      alert('Failed to update receipt: ' + error.message);
+    } else {
+      await logAudit(
+        editingReceipt.drive_id,
+        reportDrive?.title || '',
+        'Admin Edit Receipt',
+        `${editingReceipt.receipt_no} (${editingReceipt.participant_name}): ${fmtRs(editingReceipt.amount)} -> ${fmtRs(newAmt)} | Mode: ${editRecMode}`
+      );
+      setEditingReceipt(null);
+      await loadDriveRecords(reportDriveId, 'report');
+      if (selectedDriveId === reportDriveId) await loadDriveRecords(selectedDriveId, 'collect');
+      await loadBaseData();
+      setMsg(`Receipt ${editingReceipt.receipt_no} updated.`);
+    }
+    setLoading(false);
+  }
+
+  async function handleDeleteReceipt(r) {
+    if (!isAdmin) return;
+    if (!window.confirm(`Delete wrong receipt ${r.receipt_no} (${r.participant_name} - ${fmtRs(r.amount)})?`)) return;
+    setLoading(true);
+    const { error } = await supabase.from('collection_payments').delete().eq('id', r.id);
+    if (error) {
+      alert('Failed to delete receipt: ' + error.message);
+    } else {
+      await logAudit(
+        r.drive_id,
+        reportDrive?.title || '',
+        'Admin Delete Receipt',
+        `Deleted ${r.receipt_no} (${r.participant_name}) - ${fmtRs(r.amount)}`
+      );
+      await loadDriveRecords(reportDriveId, 'report');
+      if (selectedDriveId === reportDriveId) await loadDriveRecords(selectedDriveId, 'collect');
+      await loadBaseData();
+      setMsg(`Receipt ${r.receipt_no} deleted.`);
+    }
+    setLoading(false);
+  }
 
   function copyReportWhatsApp() {
     if (!reportDrive) return;
@@ -1904,7 +1976,7 @@ export default function CollectionsModule({ onBack, user }) {
                         <th style={{ padding: 6, textAlign: 'left' }}>Name</th>
                         <th style={{ padding: 6 }}>Mode</th>
                         <th style={{ padding: 6 }}>Amt</th>
-                        <th style={{ padding: 6 }}>Print</th>
+                        <th style={{ padding: 6 }}>Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1919,9 +1991,21 @@ export default function CollectionsModule({ onBack, user }) {
                             <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_mode}</td>
                             <td style={{ padding: 6, textAlign: 'center', fontWeight: 800, color: '#15803d' }}>{fmtRs(r.amount)}</td>
                             <td style={{ padding: 6, textAlign: 'center' }}>
-                              <button onClick={() => printReceiptA4(r, reportDrive)} style={{ border: 'none', background: '#eef2ff', color: '#2e44d2', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
-                                Print
-                              </button>
+                              <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                                <button onClick={() => printReceiptA4(r, reportDrive)} style={{ border: 'none', background: '#eef2ff', color: '#2e44d2', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
+                                  Print
+                                </button>
+                                {isAdmin && (
+                                  <>
+                                    <button onClick={() => openEditReceipt(r)} style={{ border: 'none', background: '#fef3c7', color: '#b45309', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
+                                      Edit
+                                    </button>
+                                    <button onClick={() => handleDeleteReceipt(r)} style={{ border: 'none', background: '#fee2e2', color: '#dc2626', borderRadius: 6, padding: '3px 7px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>
+                                      Del
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -1983,6 +2067,47 @@ export default function CollectionsModule({ onBack, user }) {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {isAdmin && editingReceipt && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 9999, display: 'grid', placeItems: 'center', padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 16, padding: 18, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a' }}>Edit Receipt — {editingReceipt.receipt_no}</div>
+            <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
+              {editingReceipt.participant_name} ({editingReceipt.group_name})
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Amount (₹)</label>
+                <input type="number" min="1" value={editRecAmt} onChange={e => setEditRecAmt(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 800, fontSize: 13.5, marginTop: 2 }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Date</label>
+                <input type="date" value={editRecDate} onChange={e => setEditRecDate(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, marginTop: 2 }} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Mode</label>
+                <select value={editRecMode} onChange={e => setEditRecMode(e.target.value)} style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, marginTop: 2 }}>
+                  {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Ref No</label>
+                <input type="text" value={editRecRef} onChange={e => setEditRecRef(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12, marginTop: 2 }} />
+              </div>
+            </div>
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Remarks</label>
+              <input type="text" value={editRecRemarks} onChange={e => setEditRecRemarks(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12, marginTop: 2 }} />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <button onClick={() => setEditingReceipt(null)} style={{ flex: 1, padding: 10, borderRadius: 9, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, cursor: 'pointer' }}>Cancel</button>
+              <button onClick={handleSaveReceiptEdit} disabled={loading} style={{ flex: 1, padding: 10, borderRadius: 9, border: 'none', background: '#2e44d2', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>Save Changes</button>
+            </div>
+          </div>
         </div>
       )}
 
