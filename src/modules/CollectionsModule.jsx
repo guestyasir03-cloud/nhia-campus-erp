@@ -1042,7 +1042,7 @@ export default function CollectionsModule({ onBack, user }) {
       return alert('Please type the exact Collection Title to confirm deletion.');
     }
     const payCnt = paymentCountMap[deleteTargetDrive.id] || 0;
-    if (payCnt > 0) {
+    if (payCnt > 0 && !isAdmin) {
       return alert('This collection has recorded payments and cannot be deleted. Archive it instead.');
     }
     await supabase.from('collection_drives').delete().eq('id', deleteTargetDrive.id);
@@ -2187,7 +2187,7 @@ export default function CollectionsModule({ onBack, user }) {
                         </button>
                       )}
 
-                      {payCnt === 0 ? (
+                      {(payCnt === 0 || isAdmin) ? (
                         <button onClick={() => { setDeleteTargetDrive(d); setDeleteConfirmText(''); }} style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <Trash2 size={12} /> Delete
                         </button>
@@ -2251,7 +2251,7 @@ export default function CollectionsModule({ onBack, user }) {
               <div style={{ background: '#fff', borderRadius: 16, padding: 18, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontSize: 15, fontWeight: 800, color: '#dc2626' }}>Protected Delete</div>
                 <div style={{ fontSize: 12.5, color: '#334155' }}>
-                  Type the exact title <strong>{deleteTargetDrive.title}</strong> to permanently delete this empty collection:
+                  Type the exact title <strong>{deleteTargetDrive.title}</strong> to permanently delete this collection (including all its participants & payment receipts):
                 </div>
                 <input type="text" value={deleteConfirmText} onChange={e => setDeleteConfirmText(e.target.value)} placeholder={deleteTargetDrive.title} style={{ padding: 9, borderRadius: 9, border: '1px solid #fca5a5', fontSize: 13 }} />
                 <div style={{ display: 'flex', gap: 8 }}>
