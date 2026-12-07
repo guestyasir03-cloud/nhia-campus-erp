@@ -6,6 +6,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { useClassAccess } from '../lib/useClassAccess';
 import { exportReportPDF, exportReportJPEG } from '../lib/exportReport';
+import * as XLSX from 'xlsx';
 
 const CLASS_ORDER = ['S1', 'S2', 'S3', 'S4', 'S5', 'SS1', 'SS2', 'D1', 'D2', 'D3'];
 const CATEGORIES = [
@@ -659,6 +660,117 @@ export default function CollectionsModule({ onBack, user }) {
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  function handleDownloadDueTemplate() {
+    if (!selectedDrive) return;
+    const rows = participants.map(p => ({
+      'Adm No': p.participant_id,
+      'Student Name': p.name,
+      'Class': p.group_name || '',
+      'Expected Amount': p.is_exempted ? 0 : (Number(p.expected_amount) || 0)
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Due_Upload');
+    XLSX.writeFile(wb, `${selectedDrive.code}_Due_Template.xlsx`);
+  }
+
+  async function handleExcelDueUpload(e) {
+    const fileObj = e.target.files?.[0];
+    e.target.value = '';
+    if (!fileObj || !selectedDrive || !isAdmin) return;
+
+    try {
+      const buf = await fileObj.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      if (!rawRows || rawRows.length === 0) {
+        return alert('Excel file is empty.');
+      }
+
+      const norm = k => String(k || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const idKeys = ['admno', 'admissionno', 'id', 'studentid', 'staffid', 'participantid', 'adno'];
+      const amtKeys = ['expectedamount', 'amount', 'due', 'dueamount', 'depositminus', 'minus', 'balance', 'pending', 'fee'];
+
+      const sampleKeys = Object.keys(rawRows[0] || {});
+      const idCol = sampleKeys.find(k => idKeys.includes(norm(k)));
+      const amtCol = sampleKeys.find(k => amtKeys.includes(norm(k)));
+
+      if (!idCol || !amtCol) {
+        return alert('Excel must have "Adm No" and "Expected Amount" (or "Amount" / "Due") columns. Use Download Template for exact format.');
+      }
+
+      const uploadedMap = new Map();
+      rawRows.forEach(r => {
+        const pid = String(r[idCol] ?? '').trim();
+        if (!pid) return;
+        const rawAmt = String(r[amtCol] ?? '').replace(/[^0-9.-]/g, '');
+        const amt = Math.max(0, Math.abs(Number(rawAmt) || 0));
+        uploadedMap.set(pid, amt);
+      });
+
+      const toUpdate = [];
+      let dueCount = 0;
+      let zeroCount = 0;
+      let totalDue = 0;
+
+      participants.forEach(p => {
+        const pid = String(p.participant_id).trim();
+        const amt = uploadedMap.has(pid) ? uploadedMap.get(pid) : 0;
+        if (amt > 0) {
+          dueCount += 1;
+          totalDue += amt;
+          toUpdate.push({ id: p.id, expected_amount: amt, is_exempted: false });
+        } else {
+          zeroCount += 1;
+          toUpdate.push({ id: p.id, expected_amount: 0, is_exempted: true });
+        }
+      });
+
+      if (dueCount === 0) {
+        return alert('No matching students with amount > 0 found in this Excel file.');
+      }
+
+      const ok = window.confirm(
+        `Upload different dues to "${selectedDrive.title}"?\n\n` +
+        `• Students with Due (> ₹0): ${dueCount}\n` +
+        `• Total Expected Due: ${fmtRs(totalDue)}\n` +
+        `• No Due / ₹0 (Marked Exempted): ${zeroCount}`
+      );
+      if (!ok) return;
+
+      setLoading(true);
+      setMsg('');
+
+      // Batch updates in parallel chunks of 25
+      for (let i = 0; i < toUpdate.length; i += 25) {
+        const chunk = toUpdate.slice(i, i + 25);
+        await Promise.all(
+          chunk.map(u =>
+            supabase
+              .from('collection_participants')
+              .update({ expected_amount: u.expected_amount, is_exempted: u.is_exempted })
+              .eq('id', u.id)
+          )
+        );
+      }
+
+      await logAudit(
+        selectedDrive.id,
+        selectedDrive.title,
+        'Excel Bulk Due Upload',
+        `Uploaded variable dues for ${dueCount} students (Total ${fmtRs(totalDue)}); ${zeroCount} marked No Due`
+      );
+      await loadDriveRecords(selectedDrive.id, 'collect');
+      await loadBaseData();
+      setLoading(false);
+      setMsg(`Excel uploaded: ${dueCount} students updated (Total ${fmtRs(totalDue)}). Class teachers can now view & collect.`);
+    } catch (err) {
+      setLoading(false);
+      alert('Failed to read Excel file: ' + (err?.message || 'Invalid format'));
     }
   }
 
@@ -1376,6 +1488,39 @@ export default function CollectionsModule({ onBack, user }) {
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {selectedDrive && isAdmin && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 8, marginTop: 4, borderTop: '1px dashed #e2e8f0' }}>
+                <button
+                  type="button"
+                  onClick={handleDownloadDueTemplate}
+                  style={{
+                    flex: 1, minWidth: 140, padding: '7px 10px', borderRadius: 8,
+                    border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a',
+                    fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5
+                  }}
+                >
+                  <Download size={13} /> Download Excel Template
+                </button>
+                <label
+                  style={{
+                    flex: 1, minWidth: 150, padding: '7px 10px', borderRadius: 8,
+                    border: '1px solid #93c5fd', background: '#eff6ff', color: '#1d4ed8',
+                    fontSize: 11, fontWeight: 800, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5
+                  }}
+                >
+                  Upload Excel (Different Dues)
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleExcelDueUpload}
+                    style={{ display: 'none' }}
+                  />
+                </label>
               </div>
             )}
           </div>
