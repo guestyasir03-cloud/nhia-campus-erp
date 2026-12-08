@@ -460,12 +460,41 @@ export default function CollectionsModule({ onBack, user }) {
     return map;
   }, [payments]);
 
-  const enrichedParticipants = useMemo(() => {
-    return participants.map(p => {
-      const calc = getParticipantCalc(p, paidByParticipant[String(p.participant_id)] || 0);
-      return { ...p, ...calc };
+  const liveRollMap = useMemo(() => {
+    const m = {};
+    allStudents.forEach(s => {
+      if (s.roll_no !== null && s.roll_no !== undefined && s.roll_no !== '') {
+        m[String(s.adm_no)] = Number(s.roll_no);
+      }
     });
-  }, [participants, paidByParticipant]);
+    return m;
+  }, [allStudents]);
+
+  const sortByClassAndRoll = (list) => {
+    return [...list].sort((a, b) => {
+      const ca = CLASS_ORDER.indexOf(a.group_name);
+      const cb = CLASS_ORDER.indexOf(b.group_name);
+      if (ca !== cb) {
+        if (ca !== -1 && cb !== -1) return ca - cb;
+        if (ca !== -1) return -1;
+        if (cb !== -1) return 1;
+        return String(a.group_name || '').localeCompare(String(b.group_name || ''));
+      }
+      const ra = liveRollMap[String(a.participant_id)] ?? a.roll_no ?? 99999;
+      const rb = liveRollMap[String(b.participant_id)] ?? b.roll_no ?? 99999;
+      if (ra !== rb) return ra - rb;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+  };
+
+  const enrichedParticipants = useMemo(() => {
+    return sortByClassAndRoll(
+      participants.map(p => {
+        const calc = getParticipantCalc(p, paidByParticipant[String(p.participant_id)] || 0);
+        return { ...p, ...calc };
+      })
+    );
+  }, [participants, paidByParticipant, liveRollMap]);
 
   const collectGroupOptions = useMemo(() => {
     const vals = [...new Set(participants.map(p => p.group_name).filter(Boolean))];
@@ -949,11 +978,13 @@ export default function CollectionsModule({ onBack, user }) {
   }, [reportPayments]);
 
   const reportEnriched = useMemo(() => {
-    return reportParticipants.map(p => ({
-      ...p,
-      ...getParticipantCalc(p, reportPaidMap[String(p.participant_id)] || 0)
-    }));
-  }, [reportParticipants, reportPaidMap]);
+    return sortByClassAndRoll(
+      reportParticipants.map(p => ({
+        ...p,
+        ...getParticipantCalc(p, reportPaidMap[String(p.participant_id)] || 0)
+      }))
+    );
+  }, [reportParticipants, reportPaidMap, liveRollMap]);
 
   const reportGroupOptions = useMemo(() => {
     const vals = [...new Set(reportEnriched.map(p => p.group_name).filter(Boolean))];
