@@ -862,7 +862,10 @@ export default function CollectionsModule({ onBack, user }) {
         payment_mode: bulkMode,
         reference_no: '',
         remarks: 'Bulk Entry',
-        recorded_by: userNameStr
+        recorded_by: userNameStr,
+        is_handed_over: isAdmin,
+        handed_over_at: isAdmin ? new Date().toISOString() : null,
+        handed_over_to: isAdmin ? userNameStr : ''
       }));
 
       const { error } = await supabase.from('collection_payments').insert(rows);
@@ -906,7 +909,10 @@ export default function CollectionsModule({ onBack, user }) {
         payment_mode: counterMode,
         reference_no: counterRef.trim(),
         remarks: counterRemarks.trim(),
-        recorded_by: userNameStr
+        recorded_by: userNameStr,
+        is_handed_over: isAdmin,
+        handed_over_at: isAdmin ? new Date().toISOString() : null,
+        handed_over_to: isAdmin ? userNameStr : ''
       };
       const { error } = await supabase.from('collection_payments').insert(row);
       if (error) {
@@ -1108,6 +1114,71 @@ export default function CollectionsModule({ onBack, user }) {
       if (selectedDriveId === reportDriveId) await loadDriveRecords(selectedDriveId, 'collect');
       await loadBaseData();
       setMsg(`Receipt ${r.receipt_no} deleted.`);
+    }
+    setLoading(false);
+  }
+
+  const collectHandoverStats = useMemo(() => {
+    let total = 0, given = 0, inHand = 0;
+    payments.forEach(p => {
+      const amt = Number(p.amount) || 0;
+      total += amt;
+      if (p.is_handed_over) given += amt;
+      else inHand += amt;
+    });
+    return { total, given, inHand };
+  }, [payments]);
+
+  const reportHandoverByGroup = useMemo(() => {
+    const map = {};
+    reportActivePayments.forEach(r => {
+      const g = r.group_name || 'Other';
+      if (!map[g]) map[g] = { group: g, total: 0, given: 0, inHand: 0, pendingIds: [], pendingCount: 0 };
+      const amt = Number(r.amount) || 0;
+      map[g].total += amt;
+      if (r.is_handed_over) {
+        map[g].given += amt;
+      } else {
+        map[g].inHand += amt;
+        map[g].pendingIds.push(r.id);
+        map[g].pendingCount += 1;
+      }
+    });
+    const keys = reportDrive?.audience === 'students' ? sortClassList(Object.keys(map)) : Object.keys(map).sort();
+    return keys.map(k => map[k]);
+  }, [reportActivePayments, reportDrive]);
+
+  const reportTotalInHand = useMemo(
+    () => reportHandoverByGroup.reduce((a, b) => a + b.inHand, 0),
+    [reportHandoverByGroup]
+  );
+
+  async function handleMarkClassHandover(groupRow) {
+    if (!isAdmin || !groupRow || groupRow.pendingIds.length === 0) return;
+    if (!window.confirm(`Confirm receiving ${fmtRs(groupRow.inHand)} (${groupRow.pendingCount} entries) from ${groupRow.group}?`)) return;
+    setLoading(true);
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from('collection_payments')
+      .update({
+        is_handed_over: true,
+        handed_over_at: nowIso,
+        handed_over_to: userNameStr
+      })
+      .in('id', groupRow.pendingIds);
+
+    if (error) {
+      alert('Error updating handover: ' + error.message);
+    } else {
+      await logAudit(
+        reportDriveId,
+        reportDrive?.title || '',
+        'Cash Received by Admin',
+        `Received ${fmtRs(groupRow.inHand)} from ${groupRow.group} (${groupRow.pendingCount} receipts)`
+      );
+      await loadDriveRecords(reportDriveId, 'report');
+      if (selectedDriveId === reportDriveId) await loadDriveRecords(selectedDriveId, 'collect');
+      setMsg(`Marked ${fmtRs(groupRow.inHand)} from ${groupRow.group} as Received.`);
     }
     setLoading(false);
   }
@@ -1555,6 +1626,23 @@ export default function CollectionsModule({ onBack, user }) {
               </div>
             )}
           </div>
+
+          {selectedDrive && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
+              <div style={{ background: '#fff', padding: '9px 6px', borderRadius: 11, border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>Total Collected</div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{fmtRs(collectHandoverStats.total)}</div>
+              </div>
+              <div style={{ background: '#fff', padding: '9px 6px', borderRadius: 11, border: '1px solid #bbf7d0', textAlign: 'center' }}>
+                <div style={{ fontSize: 10, color: '#15803d', fontWeight: 700 }}>Given to Admin</div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: '#15803d', marginTop: 2 }}>{fmtRs(collectHandoverStats.given)}</div>
+              </div>
+              <div style={{ background: collectHandoverStats.inHand > 0 ? '#fffbeb' : '#f0fdf4', padding: '9px 6px', borderRadius: 11, border: collectHandoverStats.inHand > 0 ? '1px solid #fcd34d' : '1px solid #bbf7d0', textAlign: 'center' }}>
+                <div style={{ fontSize: 10, color: collectHandoverStats.inHand > 0 ? '#b45309' : '#15803d', fontWeight: 800 }}>New / In Hand</div>
+                <div style={{ fontSize: 13.5, fontWeight: 900, color: collectHandoverStats.inHand > 0 ? '#b45309' : '#15803d', marginTop: 2 }}>{fmtRs(collectHandoverStats.inHand)}</div>
+              </div>
+            </div>
+          )}
 
           {!selectedDrive ? (
             <div style={{ background: '#fff', padding: 24, borderRadius: 14, border: '1px solid #e2e8f0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
@@ -2064,12 +2152,13 @@ export default function CollectionsModule({ onBack, user }) {
               </div>
 
               {/* Clean View Switcher */}
-              <div style={{ display: 'grid', gridTemplateColumns: isAdmin && reportClassFilter === 'ALL' ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)', gap: 4, background: '#e2e8f0', padding: 4, borderRadius: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isAdmin ? (reportClassFilter === 'ALL' ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)') : 'repeat(3, 1fr)', gap: 4, background: '#e2e8f0', padding: 4, borderRadius: 10 }}>
                 {[
-                  ...(isAdmin && reportClassFilter === 'ALL' ? [{ id: 'summary', label: 'Class Summary' }] : []),
+                  ...(isAdmin && reportClassFilter === 'ALL' ? [{ id: 'summary', label: 'Summary' }] : []),
                   { id: 'participants', label: `Students (${reportActiveList.length})` },
                   { id: 'unpaid', label: `Balance (${reportUnpaidRows.length})` },
-                  { id: 'receipts', label: `Receipts (${reportActivePayments.length})` }
+                  { id: 'receipts', label: `Receipts (${reportActivePayments.length})` },
+                  ...(isAdmin ? [{ id: 'handover', label: reportTotalInHand > 0 ? 'Handover *' : 'Handover' }] : [])
                 ].map(v => (
                   <button
                     key={v.id}
@@ -2143,6 +2232,41 @@ export default function CollectionsModule({ onBack, user }) {
                       </tbody>
                     </table>
                   </>
+                ) : reportView === 'handover' && isAdmin ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: reportTotalInHand > 0 ? '#fffbeb' : '#f0fdf4', padding: '8px 10px', borderRadius: 9, border: reportTotalInHand > 0 ? '1px solid #fcd34d' : '1px solid #bbf7d0', fontSize: 12 }}>
+                      <span style={{ fontWeight: 700, color: '#334155' }}>Total New Cash to Receive:</span>
+                      <strong style={{ fontSize: 14, color: reportTotalInHand > 0 ? '#b45309' : '#15803d' }}>{fmtRs(reportTotalInHand)}</strong>
+                    </div>
+                    {reportHandoverByGroup.length === 0 ? (
+                      <div style={{ padding: 16, textAlign: 'center', color: '#64748b', fontSize: 12 }}>No payments recorded yet.</div>
+                    ) : (
+                      reportHandoverByGroup.map(g => (
+                        <div key={g.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 11, border: '1px solid #e2e8f0', background: g.inHand > 0 ? '#fff' : '#f8fafc' }}>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 13.5, color: '#0f172a' }}>{g.group}</div>
+                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                              Total: <strong>{fmtRs(g.total)}</strong> • Received: <strong style={{ color: '#15803d' }}>{fmtRs(g.given)}</strong>
+                            </div>
+                          </div>
+                          {g.inHand > 0 ? (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => handleMarkClassHandover(g)}
+                              style={{ padding: '8px 12px', borderRadius: 9, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              Receive {fmtRs(g.inHand)}
+                            </button>
+                          ) : (
+                            <span style={{ padding: '4px 10px', borderRadius: 999, background: '#dcfce7', color: '#15803d', fontSize: 11, fontWeight: 800 }}>
+                              All Clear
+                            </span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 ) : reportView === 'receipts' ? (
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
                     <thead style={{ background: '#1e293b', color: '#fff' }}>
@@ -2164,7 +2288,12 @@ export default function CollectionsModule({ onBack, user }) {
                             <td style={{ padding: 6, fontWeight: 700 }}>{r.receipt_no}</td>
                             <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_date}</td>
                             <td style={{ padding: 6, fontWeight: 700 }}>{r.participant_name} <span style={{ color: '#64748b', fontWeight: 500 }}>({r.group_name})</span></td>
-                            <td style={{ padding: 6, textAlign: 'center' }}>{r.payment_mode}</td>
+                            <td style={{ padding: 6, textAlign: 'center' }}>
+                              <div>{r.payment_mode}</div>
+                              <div style={{ fontSize: 9.5, fontWeight: 800, color: r.is_handed_over ? '#15803d' : '#b45309' }}>
+                                {r.is_handed_over ? 'Received' : 'In Hand'}
+                              </div>
+                            </td>
                             <td style={{ padding: 6, textAlign: 'center', fontWeight: 800, color: '#15803d' }}>{fmtRs(r.amount)}</td>
                             <td style={{ padding: 6, textAlign: 'center' }}>
                               <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
