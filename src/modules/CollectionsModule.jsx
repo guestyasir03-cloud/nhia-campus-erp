@@ -1222,8 +1222,8 @@ export default function CollectionsModule({ onBack, user }) {
     const allowedStatuses = combinedIncludeCompleted
       ? ['active', 'due_passed', 'completed']
       : ['active', 'due_passed'];
-    return visibleDrives.filter(d => allowedStatuses.includes(getEffectiveStatus(d)));
-  }, [visibleDrives, combinedIncludeCompleted]);
+    return (drives || []).filter(d => isDriveVisibleToUser(d) && allowedStatuses.includes(getEffectiveStatus(d)));
+  }, [drives, combinedIncludeCompleted, isAdmin, sortedAllowedClasses, userIdStr]);
 
   const combinedDriveMap = useMemo(() => {
     const m = {};
