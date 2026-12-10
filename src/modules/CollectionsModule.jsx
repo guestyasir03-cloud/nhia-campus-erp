@@ -821,6 +821,35 @@ export default function CollectionsModule({ onBack, user }) {
     setMsg(`Updated default amount to ${fmtRs(nextAmt)} for "${selectedDrive.title}".`);
   }
 
+  async function handleEditParticipantExpected(p) {
+    if (!isAdmin || !selectedDrive) return;
+    const raw = window.prompt(
+      `Set Expected Due Amount (₹) for ${p.name} (${p.participant_id}):\n(Enter 0 to mark Exempted)`,
+      String(p.is_exempted ? 0 : (Number(p.expected_amount) || 0))
+    );
+    if (raw === null) return;
+    const nextAmt = Math.max(0, Number(raw) || 0);
+    const nextExempt = nextAmt === 0;
+    setLoading(true);
+    const { error } = await supabase
+      .from('collection_participants')
+      .update({ expected_amount: nextAmt, is_exempted: nextExempt })
+      .eq('id', p.id);
+    if (error) {
+      alert('Failed to update amount: ' + error.message);
+    } else {
+      await logAudit(
+        selectedDrive.id,
+        selectedDrive.title,
+        'Edit Individual Due',
+        `${p.name} (${p.participant_id}): ${fmtRs(nextAmt)}${nextExempt ? ' (Exempted)' : ''}`
+      );
+      await loadDriveRecords(selectedDrive.id, 'collect');
+      setMsg(`Updated due for ${p.name} to ${fmtRs(nextAmt)}.`);
+    }
+    setLoading(false);
+  }
+
   async function handleToggleExempted(p) {
     if (!selectedDrive) return;
     const nextVal = !p.is_exempted;
@@ -1725,7 +1754,23 @@ export default function CollectionsModule({ onBack, user }) {
                             <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.name}</div>
                             <div style={{ fontSize: 10, color: '#64748b' }}>{p.participant_id} • {p.group_name}</div>
                           </td>
-                          <td style={{ padding: 6, textAlign: 'center' }}>{p.expected}</td>
+                          <td style={{ padding: 6, textAlign: 'center' }}>
+                            {isAdmin ? (
+                              <button
+                                type="button"
+                                onClick={() => handleEditParticipantExpected(p)}
+                                title="Click to edit due amount"
+                                style={{
+                                  border: '1px dashed #94a3b8', background: '#f8fafc', color: '#0f172a',
+                                  borderRadius: 6, padding: '2px 7px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer'
+                                }}
+                              >
+                                {p.expected}
+                              </button>
+                            ) : (
+                              p.expected
+                            )}
+                          </td>
                           <td style={{ padding: 6, textAlign: 'center', color: '#15803d', fontWeight: 700 }}>{p.paid}</td>
                           <td style={{ padding: 6, textAlign: 'center', color: p.remaining > 0 ? '#dc2626' : '#15803d', fontWeight: 700 }}>
                             {Math.max(0, p.remaining)}
