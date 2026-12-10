@@ -201,6 +201,10 @@ export default function CollectionsModule({ onBack, user }) {
   const [reportScopeFilter, setReportScopeFilter] = useState('ALL'); // ALL | admin | class
   const [reportView, setReportView] = useState('summary'); // summary | participants | unpaid | receipts
   const [reportClassFilter, setReportClassFilter] = useState('ALL');
+  const [allPayMeta, setAllPayMeta] = useState([]);
+  const [reportMode, setReportMode] = useState('single'); // single | combined
+  const [combinedIncludeCompleted, setCombinedIncludeCompleted] = useState(false);
+  const [combinedClassFilter, setCombinedClassFilter] = useState('ALL');
   const [reportParticipants, setReportParticipants] = useState([]);
   const [reportPayments, setReportPayments] = useState([]);
   const [editingReceipt, setEditingReceipt] = useState(null);
@@ -301,7 +305,7 @@ export default function CollectionsModule({ onBack, user }) {
         supabase.from('students').select('adm_no, name, class_name, roll_no').order('roll_no', { ascending: true, nullsFirst: false }).order('name'),
         supabase.from('staff').select('staff_id, name, role').order('name'),
         supabase.from('collection_participants').select('drive_id, group_name'),
-        supabase.from('collection_payments').select('drive_id, amount, group_name'),
+        supabase.from('collection_payments').select('id, drive_id, amount, group_name, is_handed_over').limit(5000),
         supabase.from('collection_audit_logs').select('*').order('created_at', { ascending: false }).limit(40)
       ]);
 
@@ -332,6 +336,7 @@ export default function CollectionsModule({ onBack, user }) {
       setParticipantCountMap(pCounts);
       setPaymentCountMap(payCounts);
       setCollectedSumMap(paySums);
+      setAllPayMeta(payMetaRes.data || []);
 
       const allDrives = driveRes.data || [];
       setDrives(allDrives);
@@ -1210,6 +1215,241 @@ export default function CollectionsModule({ onBack, user }) {
       setMsg(`Marked ${fmtRs(groupRow.inHand)} from ${groupRow.group} as Received.`);
     }
     setLoading(false);
+  }
+
+  // ==================== COMBINED ALL-COLLECTIONS CASH REPORT ====================
+  const combinedDrives = useMemo(() => {
+    const allowedStatuses = combinedIncludeCompleted
+      ? ['active', 'due_passed', 'completed']
+      : ['active', 'due_passed'];
+    return visibleDrives.filter(d => allowedStatuses.includes(getEffectiveStatus(d)));
+  }, [visibleDrives, combinedIncludeCompleted]);
+
+  const combinedDriveMap = useMemo(() => {
+    const m = {};
+    combinedDrives.forEach(d => { m[d.id] = d; });
+    return m;
+  }, [combinedDrives]);
+
+  const combinedPayments = useMemo(() => {
+    const allowedSet = new Set((sortedAllowedClasses || []).map(c => String(c).trim().toUpperCase()));
+    return allPayMeta.filter(p => {
+      if (!combinedDriveMap[p.drive_id]) return false;
+      if (isAdmin) return true;
+      return allowedSet.has(String(p.group_name || '').trim().toUpperCase());
+    });
+  }, [allPayMeta, combinedDriveMap, isAdmin, sortedAllowedClasses]);
+
+  const combinedClassOptions = useMemo(() => {
+    const vals = [...new Set(combinedPayments.map(p => p.group_name).filter(Boolean))];
+    return sortClassList(vals);
+  }, [combinedPayments]);
+
+  const combinedScopedPayments = useMemo(() => {
+    if (!isAdmin || combinedClassFilter === 'ALL') return combinedPayments;
+    return combinedPayments.filter(p => p.group_name === combinedClassFilter);
+  }, [combinedPayments, isAdmin, combinedClassFilter]);
+
+  const combinedTotals = useMemo(() => {
+    let total = 0, given = 0, inHand = 0;
+    const pendingRows = [];
+    combinedScopedPayments.forEach(p => {
+      const amt = Number(p.amount) || 0;
+      total += amt;
+      if (p.is_handed_over) {
+        given += amt;
+      } else {
+        inHand += amt;
+        pendingRows.push(p);
+      }
+    });
+    return { total, given, inHand, pendingRows };
+  }, [combinedScopedPayments]);
+
+  const combinedByClass = useMemo(() => {
+    const map = {};
+    combinedPayments.forEach(p => {
+      const g = p.group_name || 'Other';
+      if (!map[g]) map[g] = { group: g, driveSet: new Set(), total: 0, given: 0, inHand: 0, pendingRows: [] };
+      const amt = Number(p.amount) || 0;
+      map[g].driveSet.add(p.drive_id);
+      map[g].total += amt;
+      if (p.is_handed_over) {
+        map[g].given += amt;
+      } else {
+        map[g].inHand += amt;
+        map[g].pendingRows.push(p);
+      }
+    });
+    const keys = sortClassList(Object.keys(map));
+    return keys.map(k => ({
+      group: k,
+      driveCount: map[k].driveSet.size,
+      total: map[k].total,
+      given: map[k].given,
+      inHand: map[k].inHand,
+      pendingRows: map[k].pendingRows
+    }));
+  }, [combinedPayments]);
+
+  const combinedByDrive = useMemo(() => {
+    const map = {};
+    combinedDrives.forEach(d => {
+      map[d.id] = { driveId: d.id, title: d.title, code: d.code, total: 0, given: 0, inHand: 0, pendingRows: [] };
+    });
+    combinedScopedPayments.forEach(p => {
+      if (!map[p.drive_id]) return;
+      const amt = Number(p.amount) || 0;
+      map[p.drive_id].total += amt;
+      if (p.is_handed_over) {
+        map[p.drive_id].given += amt;
+      } else {
+        map[p.drive_id].inHand += amt;
+        map[p.drive_id].pendingRows.push(p);
+      }
+    });
+    return combinedDrives.map(d => map[d.id]).filter(Boolean);
+  }, [combinedDrives, combinedScopedPayments]);
+
+  async function handleReceiveCombined(label, pendingRows) {
+    if (!isAdmin || !pendingRows || pendingRows.length === 0) return;
+    const totalAmt = pendingRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    if (!window.confirm(`Confirm receiving ${fmtRs(totalAmt)} (${pendingRows.length} entries) for ${label}?`)) return;
+
+    setLoading(true);
+    const nowIso = new Date().toISOString();
+    const ids = pendingRows.map(r => r.id);
+    let failed = null;
+
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const { error } = await supabase
+        .from('collection_payments')
+        .update({ is_handed_over: true, handed_over_at: nowIso, handed_over_to: userNameStr })
+        .in('id', chunk);
+      if (error) {
+        failed = error;
+        break;
+      }
+    }
+
+    if (failed) {
+      alert('Failed to update handover: ' + failed.message);
+    } else {
+      const byDrive = {};
+      pendingRows.forEach(r => {
+        if (!byDrive[r.drive_id]) byDrive[r.drive_id] = { amt: 0, cnt: 0 };
+        byDrive[r.drive_id].amt += Number(r.amount) || 0;
+        byDrive[r.drive_id].cnt += 1;
+      });
+      for (const [dId, info] of Object.entries(byDrive)) {
+        await logAudit(
+          dId,
+          combinedDriveMap[dId]?.title || '',
+          'Combined Cash Received',
+          `Received ${fmtRs(info.amt)} (${info.cnt} entries) for ${label}`
+        );
+      }
+      await loadBaseData();
+      if (reportDriveId) await loadDriveRecords(reportDriveId, 'report');
+      if (selectedDriveId) await loadDriveRecords(selectedDriveId, 'collect');
+      setMsg(`Received ${fmtRs(totalAmt)} for ${label}.`);
+    }
+    setLoading(false);
+  }
+
+  function copyCombinedWhatsApp() {
+    const scopeLabel = !isAdmin
+      ? (sortedAllowedClasses.length === 1 ? `CLASS ${sortedAllowedClasses[0]}` : 'MY CLASS')
+      : (combinedClassFilter === 'ALL' ? 'ALL CLASSES' : `CLASS ${combinedClassFilter}`);
+    const lines = [
+      '*NOORUL HIDAYA ISLAMIC ACADEMY*',
+      `*ALL COLLECTIONS CASH SUMMARY - ${scopeLabel}*`,
+      combinedIncludeCompleted ? '(Active + Completed Collections)' : '(Active Collections Only)',
+      '--------------------------------'
+    ];
+    if (isAdmin && combinedClassFilter === 'ALL') {
+      lines.push('*CLASS-WISE SUMMARY:*');
+      combinedByClass.forEach((c, i) => {
+        lines.push(`${i + 1}. *${c.group}* - Coll: ${fmtRs(c.total)} | Given: ${fmtRs(c.given)} | In Hand: ${fmtRs(c.inHand)}`);
+      });
+      lines.push('--------------------------------');
+      lines.push('*COLLECTION-WISE TOTALS:*');
+      combinedByDrive.forEach((d, i) => {
+        lines.push(`${i + 1}. ${d.title} - Coll: ${fmtRs(d.total)} | Given: ${fmtRs(d.given)} | In Hand: ${fmtRs(d.inHand)}`);
+      });
+    } else {
+      combinedByDrive.forEach((d, i) => {
+        lines.push(`${i + 1}. *${d.title}*`);
+        lines.push(`   Collected: ${fmtRs(d.total)} | Given: ${fmtRs(d.given)} | In Hand: ${fmtRs(d.inHand)}`);
+      });
+    }
+    lines.push('--------------------------------');
+    lines.push(`*TOTAL COLLECTED:* ${fmtRs(combinedTotals.total)}`);
+    lines.push(`*GIVEN TO ADMIN:* ${fmtRs(combinedTotals.given)}`);
+    lines.push(`*CASH IN HAND:* ${fmtRs(combinedTotals.inHand)}`);
+
+    navigator.clipboard?.writeText(lines.join('\n')).then(
+      () => setMsg('Combined cash report copied for WhatsApp!'),
+      () => alert('Could not copy automatically.')
+    );
+  }
+
+  function printCombinedA4() {
+    const box = document.getElementById('nhia-combined-report-box');
+    if (!box) return;
+    const w = window.open('', '_blank', 'width=900,height=700');
+    if (!w) return alert('Allow popups to print.');
+    w.document.write(`<!doctype html><html><head><title>All Collections Cash Summary</title><style>
+      body{font-family:Arial,sans-serif;padding:20px;color:#0f172a}
+      table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+      th,td{border:1px solid #cbd5e1;padding:6px 8px}
+      th{background:#1e293b;color:#fff}
+      button{display:none !important}
+    </style></head><body>${box.innerHTML}</body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 250);
+  }
+
+  function exportCombinedExcel() {
+    const wb = XLSX.utils.book_new();
+    if (isAdmin && combinedClassFilter === 'ALL') {
+      const classRows = combinedByClass.map((c, i) => ({
+        'Sl': i + 1,
+        'Class': c.group,
+        'Collections': c.driveCount,
+        'Collected': c.total,
+        'Given to Admin': c.given,
+        'Cash in Hand': c.inHand
+      }));
+      classRows.push({
+        'Sl': '',
+        'Class': 'TOTAL',
+        'Collections': combinedDrives.length,
+        'Collected': combinedTotals.total,
+        'Given to Admin': combinedTotals.given,
+        'Cash in Hand': combinedTotals.inHand
+      });
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(classRows), 'Class_Summary');
+    }
+    const driveRows = combinedByDrive.map((d, i) => ({
+      'Sl': i + 1,
+      'Collection': d.title,
+      'Collected': d.total,
+      'Given to Admin': d.given,
+      'Cash in Hand': d.inHand
+    }));
+    driveRows.push({
+      'Sl': '',
+      'Collection': 'TOTAL',
+      'Collected': combinedTotals.total,
+      'Given to Admin': combinedTotals.given,
+      'Cash in Hand': combinedTotals.inHand
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(driveRows), 'Collection_Breakup');
+    const suffix = isAdmin ? combinedClassFilter : (sortedAllowedClasses[0] || 'MyClass');
+    XLSX.writeFile(wb, `NHIA_All_Collections_${suffix}.xlsx`);
   }
 
   function copyReportWhatsApp() {
@@ -2140,6 +2380,36 @@ export default function CollectionsModule({ onBack, user }) {
       {/* ==================== TAB 3: REPORTS ==================== */}
       {tab === 'reports' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Report Mode Switcher: Single Collection vs All Collections Combined */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, background: '#e2e8f0', padding: 4, borderRadius: 11 }}>
+            <button
+              type="button"
+              onClick={() => setReportMode('single')}
+              style={{
+                padding: '8px 6px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                fontSize: 12, fontWeight: 800,
+                background: reportMode === 'single' ? '#fff' : 'transparent',
+                color: reportMode === 'single' ? '#2e44d2' : '#475569'
+              }}
+            >
+              Single Collection
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportMode('combined')}
+              style={{
+                padding: '8px 6px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                fontSize: 12, fontWeight: 800,
+                background: reportMode === 'combined' ? '#fff' : 'transparent',
+                color: reportMode === 'combined' ? '#2e44d2' : '#475569'
+              }}
+            >
+              All Collections (Total)
+            </button>
+          </div>
+
+          {reportMode === 'single' ? (
+          <>
           <div style={{ background: '#fff', padding: 12, borderRadius: 14, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Collection Drive</label>
             <select
@@ -2416,6 +2686,258 @@ export default function CollectionsModule({ onBack, user }) {
                 <button onClick={exportReportCSV} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>Excel</button>
               </div>
             </>
+          )}
+          </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {/* Controls Card */}
+              <div style={{ background: '#fff', padding: 12, borderRadius: 14, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a' }}>
+                    Combined Cash Report ({combinedDrives.length} {combinedDrives.length === 1 ? 'Drive' : 'Drives'})
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, background: '#f1f5f9', padding: 3, borderRadius: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => setCombinedIncludeCompleted(false)}
+                      style={{
+                        padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                        fontSize: 11, fontWeight: 700,
+                        background: !combinedIncludeCompleted ? '#fff' : 'transparent',
+                        color: !combinedIncludeCompleted ? '#2e44d2' : '#64748b'
+                      }}
+                    >
+                      Active Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCombinedIncludeCompleted(true)}
+                      style={{
+                        padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                        fontSize: 11, fontWeight: 700,
+                        background: combinedIncludeCompleted ? '#fff' : 'transparent',
+                        color: combinedIncludeCompleted ? '#2e44d2' : '#64748b'
+                      }}
+                    >
+                      + Completed
+                    </button>
+                  </div>
+                </div>
+
+                {isAdmin && (
+                  <select
+                    value={combinedClassFilter}
+                    onChange={e => setCombinedClassFilter(e.target.value)}
+                    style={{ width: '100%', padding: 9, borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 800, fontSize: 12.5 }}
+                  >
+                    <option value="ALL">All Classes ({combinedClassOptions.length}) - Class-wise Combined Total</option>
+                    {combinedClassOptions.map(g => (
+                      <option key={g} value={g}>Class {g} - Collection-wise Breakup</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* 3 Live Combined Cash Cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
+                <div style={{ background: '#fff', padding: 10, borderRadius: 11, border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                  <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>Total Collected</div>
+                  <div style={{ fontSize: 14, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>{fmtRs(combinedTotals.total)}</div>
+                </div>
+                <div style={{ background: '#fff', padding: 10, borderRadius: 11, border: '1px solid #bbf7d0', textAlign: 'center' }}>
+                  <div style={{ fontSize: 10, color: '#15803d', fontWeight: 700 }}>Given to Admin</div>
+                  <div style={{ fontSize: 14, fontWeight: 900, color: '#15803d', marginTop: 2 }}>{fmtRs(combinedTotals.given)}</div>
+                </div>
+                <div style={{ background: combinedTotals.inHand > 0 ? '#fffbeb' : '#f0fdf4', padding: 10, borderRadius: 11, border: combinedTotals.inHand > 0 ? '1px solid #fcd34d' : '1px solid #bbf7d0', textAlign: 'center' }}>
+                  <div style={{ fontSize: 10, color: combinedTotals.inHand > 0 ? '#b45309' : '#15803d', fontWeight: 800 }}>Cash in Hand</div>
+                  <div style={{ fontSize: 14, fontWeight: 900, color: combinedTotals.inHand > 0 ? '#b45309' : '#15803d', marginTop: 2 }}>{fmtRs(combinedTotals.inHand)}</div>
+                </div>
+              </div>
+
+              {/* Printable Combined Report Box */}
+              <div id="nhia-combined-report-box" style={{ background: '#fff', borderRadius: 14, border: '1px solid #cbd5e1', padding: 12, overflowX: 'auto' }}>
+                <div style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: 7, marginBottom: 10 }}>
+                  <div style={{ fontSize: 14, fontWeight: 900, color: '#0f172a' }}>NOORUL HIDAYA ISLAMIC ACADEMY</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#2e44d2', marginTop: 2 }}>
+                    ALL COLLECTIONS CASH SUMMARY - {!isAdmin ? (sortedAllowedClasses.length === 1 ? `CLASS ${sortedAllowedClasses[0]}` : 'CLASS REPORT') : (combinedClassFilter === 'ALL' ? 'ALL CLASSES' : `CLASS ${combinedClassFilter}`)}
+                  </div>
+                </div>
+
+                {isAdmin && combinedClassFilter === 'ALL' ? (
+                  <>
+                    <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 6, textAlign: 'center' }}>
+                      Tap any class row to see collection-wise breakup
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, whiteSpace: 'nowrap', textAlign: 'center' }}>
+                      <thead style={{ background: '#1e293b', color: '#fff' }}>
+                        <tr>
+                          <th style={{ padding: 7 }}>Class</th>
+                          <th style={{ padding: 7 }}>Collected</th>
+                          <th style={{ padding: 7 }}>Given</th>
+                          <th style={{ padding: 7 }}>In Hand</th>
+                          <th style={{ padding: 7 }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {combinedByClass.length === 0 ? (
+                          <tr><td colSpan={5} style={{ padding: 14, color: '#64748b' }}>No collections recorded yet.</td></tr>
+                        ) : (
+                          combinedByClass.map(c => (
+                            <tr key={c.group} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                              <td
+                                onClick={() => setCombinedClassFilter(c.group)}
+                                style={{ padding: 7, fontWeight: 800, color: '#2e44d2', textDecoration: 'underline', cursor: 'pointer' }}
+                              >
+                                {c.group}
+                              </td>
+                              <td style={{ padding: 7, fontWeight: 700 }}>{fmtRs(c.total)}</td>
+                              <td style={{ padding: 7, color: '#15803d', fontWeight: 700 }}>{fmtRs(c.given)}</td>
+                              <td style={{ padding: 7, color: c.inHand > 0 ? '#b45309' : '#15803d', fontWeight: 800 }}>{fmtRs(c.inHand)}</td>
+                              <td style={{ padding: 7 }}>
+                                {c.inHand > 0 ? (
+                                  <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() => handleReceiveCombined(`Class ${c.group}`, c.pendingRows)}
+                                    style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#16a34a', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                                  >
+                                    Receive
+                                  </button>
+                                ) : (
+                                  <span style={{ padding: '2px 7px', borderRadius: 999, background: '#dcfce7', color: '#15803d', fontSize: 10, fontWeight: 800 }}>Clear</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                        {combinedByClass.length > 0 && (
+                          <tr style={{ background: '#f1f5f9', fontWeight: 900, borderTop: '2px solid #1e293b' }}>
+                            <td style={{ padding: 7 }}>TOTAL</td>
+                            <td style={{ padding: 7 }}>{fmtRs(combinedTotals.total)}</td>
+                            <td style={{ padding: 7, color: '#15803d' }}>{fmtRs(combinedTotals.given)}</td>
+                            <td style={{ padding: 7, color: combinedTotals.inHand > 0 ? '#b45309' : '#15803d' }}>{fmtRs(combinedTotals.inHand)}</td>
+                            <td style={{ padding: 7 }}></td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+
+                    {/* Collection-wise Grand Totals */}
+                    {combinedByDrive.length > 0 && (
+                      <div style={{ marginTop: 14 }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 800, color: '#334155', marginBottom: 5 }}>Collection-wise Totals</div>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, whiteSpace: 'nowrap' }}>
+                          <thead style={{ background: '#334155', color: '#fff' }}>
+                            <tr>
+                              <th style={{ padding: 6, textAlign: 'left' }}>Collection</th>
+                              <th style={{ padding: 6, textAlign: 'center' }}>Collected</th>
+                              <th style={{ padding: 6, textAlign: 'center' }}>Given</th>
+                              <th style={{ padding: 6, textAlign: 'center' }}>In Hand</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {combinedByDrive.map(d => (
+                              <tr key={d.driveId} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                                <td style={{ padding: 6, fontWeight: 700 }}>{d.title}</td>
+                                <td style={{ padding: 6, textAlign: 'center', fontWeight: 700 }}>{fmtRs(d.total)}</td>
+                                <td style={{ padding: 6, textAlign: 'center', color: '#15803d', fontWeight: 700 }}>{fmtRs(d.given)}</td>
+                                <td style={{ padding: 6, textAlign: 'center', color: d.inHand > 0 ? '#b45309' : '#15803d', fontWeight: 800 }}>{fmtRs(d.inHand)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setCombinedClassFilter('ALL')}
+                        style={{ marginBottom: 8, padding: '4px 9px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#f8fafc', color: '#2e44d2', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Back to All Classes
+                      </button>
+                    )}
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, whiteSpace: 'nowrap' }}>
+                      <thead style={{ background: '#1e293b', color: '#fff' }}>
+                        <tr>
+                          <th style={{ padding: 7, textAlign: 'left' }}>Collection</th>
+                          <th style={{ padding: 7, textAlign: 'center' }}>Collected</th>
+                          <th style={{ padding: 7, textAlign: 'center' }}>Given</th>
+                          <th style={{ padding: 7, textAlign: 'center' }}>In Hand</th>
+                          {isAdmin && <th style={{ padding: 7, textAlign: 'center' }}>Action</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {combinedByDrive.length === 0 ? (
+                          <tr><td colSpan={isAdmin ? 5 : 4} style={{ padding: 14, textAlign: 'center', color: '#64748b' }}>No active collections found.</td></tr>
+                        ) : (
+                          combinedByDrive.map(d => (
+                            <tr key={d.driveId} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                              <td style={{ padding: 7, fontWeight: 700 }}>{d.title}</td>
+                              <td style={{ padding: 7, textAlign: 'center', fontWeight: 700 }}>{fmtRs(d.total)}</td>
+                              <td style={{ padding: 7, textAlign: 'center', color: '#15803d', fontWeight: 700 }}>{fmtRs(d.given)}</td>
+                              <td style={{ padding: 7, textAlign: 'center', color: d.inHand > 0 ? '#b45309' : '#15803d', fontWeight: 800 }}>{fmtRs(d.inHand)}</td>
+                              {isAdmin && (
+                                <td style={{ padding: 7, textAlign: 'center' }}>
+                                  {d.inHand > 0 ? (
+                                    <button
+                                      type="button"
+                                      disabled={loading}
+                                      onClick={() => handleReceiveCombined(`Class ${combinedClassFilter} - ${d.title}`, d.pendingRows)}
+                                      style={{ padding: '4px 8px', borderRadius: 7, border: 'none', background: '#16a34a', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}
+                                    >
+                                      Receive
+                                    </button>
+                                  ) : (
+                                    <span style={{ padding: '2px 7px', borderRadius: 999, background: '#dcfce7', color: '#15803d', fontSize: 10, fontWeight: 800 }}>Clear</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        )}
+                        <tr style={{ background: '#f1f5f9', fontWeight: 900, borderTop: '2px solid #1e293b' }}>
+                          <td style={{ padding: 7 }}>TOTAL</td>
+                          <td style={{ padding: 7, textAlign: 'center' }}>{fmtRs(combinedTotals.total)}</td>
+                          <td style={{ padding: 7, textAlign: 'center', color: '#15803d' }}>{fmtRs(combinedTotals.given)}</td>
+                          <td style={{ padding: 7, textAlign: 'center', color: combinedTotals.inHand > 0 ? '#b45309' : '#15803d' }}>{fmtRs(combinedTotals.inHand)}</td>
+                          {isAdmin && <td style={{ padding: 7 }}></td>}
+                        </tr>
+                      </tbody>
+                    </table>
+
+                    {isAdmin && combinedTotals.inHand > 0 && (
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleReceiveCombined(`Class ${combinedClassFilter} (All Collections)`, combinedTotals.pendingRows)}
+                        style={{ width: '100%', marginTop: 10, padding: 10, borderRadius: 10, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}
+                      >
+                        Receive All Cash in Hand ({fmtRs(combinedTotals.inHand)})
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Combined Export Bar */}
+              <button
+                type="button"
+                onClick={copyCombinedWhatsApp}
+                style={{ width: '100%', padding: 11, borderRadius: 11, border: 'none', background: '#22c55e', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+              >
+                <Copy size={15} /> Copy Combined Report for WhatsApp
+              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                <button type="button" onClick={printCombinedA4} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#0f172a', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>Print A4</button>
+                <button type="button" onClick={() => exportReportPDF('nhia-combined-report-box', `NHIA_All_Collections_${isAdmin ? combinedClassFilter : 'Class'}.pdf`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>PDF</button>
+                <button type="button" onClick={() => exportReportJPEG('nhia-combined-report-box', `NHIA_All_Collections_${isAdmin ? combinedClassFilter : 'Class'}.jpg`)} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>JPEG</button>
+                <button type="button" onClick={exportCombinedExcel} style={{ padding: 9, borderRadius: 9, border: 'none', background: '#10b981', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}>Excel</button>
+              </div>
+            </div>
           )}
         </div>
       )}
