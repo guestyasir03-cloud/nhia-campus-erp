@@ -17,8 +17,7 @@ function formatTitleFromFilename(filename = '') {
 
 function buildPrintClone(el, mode = 'pdf', forceLandscape = null, rowSlice = null, pageInfo = null, filename = '') {
   const { colCount, isLandscape } = getTableInfo(el, forceLandscape);
-  const rowCount = el.querySelectorAll('tbody tr').length;
-  const compactPdf = mode === 'pdf' && ((!isLandscape && rowCount >= 22) || (isLandscape && rowCount >= 16));
+  const compactPdf = false;
 
   const targetWidth = isLandscape
     ? (colCount >= 11
@@ -34,19 +33,19 @@ function buildPrintClone(el, mode = 'pdf', forceLandscape = null, rowSlice = nul
   wrapper.style.cssText = `
     width: ${targetWidth}px;
     background: #ffffff;
-    padding: ${mode === 'pdf' ? (compactPdf ? '10px 14px' : '14px 18px') : (mode === 'jpeg' && !isLandscape ? '16px 14px' : '20px 22px')};
+    padding: ${mode === 'jpeg' && !isLandscape ? '16px 14px' : '20px 22px'};
     box-sizing: border-box;
     font-family: system-ui, -apple-system, sans-serif;
     color: #0f172a;
   `;
 
   const cellPad = isLandscape
-    ? (colCount >= 11 ? '4px 4px' : (compactPdf ? '4.5px 5px' : '6px 5px'))
-    : (compactPdf ? '4.5px 6px' : '7.5px 7px');
+    ? (colCount >= 11 ? '5px 4px' : '6px 5px')
+    : '8px 7px';
 
   const cellFont = isLandscape
-    ? (colCount >= 11 ? '10px' : (compactPdf ? '10.5px' : '11.5px'))
-    : (compactPdf ? '11px' : '12.5px');
+    ? (colCount >= 11 ? '10.5px' : '11.5px')
+    : '12.5px';
 
   // Universal Academy Report Layout CSS (Scoped to export clone)
   const style = document.createElement('style');
@@ -208,10 +207,10 @@ function paginateSingleTableNode(sectionNode, host, maxPageHeightPx, partLabel =
     return [sectionNode];
   }
 
-  const rowHeights = allRows.map(tr => tr.offsetHeight || 26);
+  const rowHeights = allRows.map(tr => tr.getBoundingClientRect().height || tr.offsetHeight || 28);
   const totalRowsHeight = rowHeights.reduce((a, b) => a + b, 0);
   const chromeHeight = Math.max(90, fullHeight - totalRowsHeight);
-  const footerReserve = 30;
+  const footerReserve = 36;
   const availableRowsHeight = Math.max(200, maxPageHeightPx - chromeHeight - footerReserve);
 
   const slices = [];
@@ -264,13 +263,13 @@ export async function exportReportPDF(elId, filename, forceLandscape = null) {
   wrapper.style.width = `${finalWidth}px`;
 
   const outFilename = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
-  const marginMm = isLandscape ? 6 : 7;
+  const marginMm = isLandscape ? 6 : 8;
   const pageWmm = isLandscape ? 297 : 210;
   const pageHmm = isLandscape ? 210 : 297;
   const contentWmm = pageWmm - marginMm * 2;
   const contentHmm = pageHmm - marginMm * 2;
   const pxPerMm = finalWidth / contentWmm;
-  const maxPageHeightPx = Math.floor(contentHmm * pxPerMm) - 18;
+  const maxPageHeightPx = Math.floor(contentHmm * pxPerMm) - 28;
 
   try {
     const partEntries = buildColumnPartNodes(wrapper, colCount);
