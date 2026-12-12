@@ -451,14 +451,30 @@ export default function LeaveModule({ user, onBack }) {
 
   // Autocomplete suggestions
   const studentSuggestions = useMemo(() => {
-    if (!formClass || !studentQuery.trim() || selectedStudent) return [];
-    const q = studentQuery.toLowerCase();
-    return students
-      .filter(s => s.class_name === formClass && (
-        (s.name || '').toLowerCase().includes(q) || String(s.adm_no).includes(q)
-      ))
-      .slice(0, 8);
-  }, [students, formClass, studentQuery, selectedStudent]);
+    const q = String(studentQuery || '').trim().toLowerCase();
+    if (!q || selectedStudent) return [];
+    const allowedSet = new Set((classList || []).map(c => String(c).trim().toUpperCase()));
+    const matches = (students || []).filter(s => {
+      const cls = String(s.class_name || '').trim();
+      if (allowedSet.size > 0 && !allowedSet.has(cls.toUpperCase())) return false;
+      if (formClass && cls !== formClass) return false;
+      const name = String(s.name || '').toLowerCase();
+      const adm = String(s.adm_no || '').toLowerCase();
+      return adm.includes(q) || name.includes(q);
+    });
+    const rank = (s) => {
+      const name = String(s.name || '').toLowerCase();
+      const adm = String(s.adm_no || '').toLowerCase();
+      if (adm === q) return 0;
+      if (adm.startsWith(q)) return 1;
+      if (name.startsWith(q)) return 2;
+      if (name.split(/\s+/).some(w => w.startsWith(q))) return 3;
+      return 4;
+    };
+    return matches
+      .sort((a, b) => rank(a) - rank(b) || String(a.name || '').localeCompare(String(b.name || '')))
+      .slice(0, 12);
+  }, [students, classList, formClass, studentQuery, selectedStudent]);
 
   // Filtered report rows
   const filteredReports = useMemo(() => {
@@ -999,31 +1015,62 @@ export default function LeaveModule({ user, onBack }) {
             <input type="checkbox" checked={allClassMode} onChange={e => { setAllClassMode(e.target.checked); setSelectedStudent(null); setStudentQuery(''); }} style={{ width: 18, height: 18 }} />
           </div>
 
-          <select value={formClass} onChange={e => { setFormClass(e.target.value); setSelectedStudent(null); setStudentQuery(''); }} required style={{ padding: 10, borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13 }}>
-            <option value="">-- Select Class --</option>
-            {classList.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+          {!allClassMode ? (
+            <>
+              <div style={{ position: 'relative' }}>
+                <Search size={15} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#64748b', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  required
+                  value={selectedStudent ? `${selectedStudent.name} (${selectedStudent.class_name || ''} - Adm: ${selectedStudent.adm_no})` : studentQuery}
+                  onChange={e => {
+                    if (selectedStudent) setFormClass('');
+                    setSelectedStudent(null);
+                    setStudentQuery(e.target.value);
+                  }}
+                  placeholder={formClass ? `Search in ${formClass} (Name or Adm No)...` : 'Type Name or Adm No (no class needed)...'}
+                  style={{ width: '100%', padding: '10px 34px 10px 34px', borderRadius: 9, border: selectedStudent ? '1.5px solid #16a34a' : '1.5px solid #2e44d2', background: selectedStudent ? '#f0fdf4' : '#fff', fontSize: 13, fontWeight: selectedStudent ? 700 : 500, boxSizing: 'border-box' }}
+                />
+                {(selectedStudent || studentQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedStudent(null); setStudentQuery(''); setFormClass(''); }}
+                    title="Clear"
+                    style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: '#e2e8f0', color: '#334155', borderRadius: 999, width: 22, height: 22, display: 'grid', placeItems: 'center', cursor: 'pointer', padding: 0 }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+                {studentSuggestions.length > 0 && (
+                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 9, zIndex: 25, maxHeight: 220, overflowY: 'auto', boxShadow: '0 6px 18px rgba(15,23,42,0.14)', marginTop: 4 }}>
+                    {studentSuggestions.map(s => (
+                      <div
+                        key={s.adm_no}
+                        onClick={() => { setSelectedStudent(s); setFormClass(s.class_name || ''); setStudentQuery(s.name); }}
+                        style={{ padding: '9px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+                      >
+                        <div>
+                          <b>{s.name}</b> <span style={{ color: '#64748b', fontSize: 12 }}>(Adm: {s.adm_no})</span>
+                        </div>
+                        <span style={{ background: '#eef2ff', color: '#2e44d2', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>
+                          {s.class_name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-          {!allClassMode && (
-            <div style={{ position: 'relative' }}>
-              <input
-                type="text"
-                disabled={!formClass}
-                value={selectedStudent ? `${selectedStudent.name} (Adm: ${selectedStudent.adm_no})` : studentQuery}
-                onChange={e => { setStudentQuery(e.target.value); setSelectedStudent(null); }}
-                placeholder={formClass ? 'Type student name or Adm No...' : 'Select class first'}
-                style={{ width: '100%', padding: 10, borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box' }}
-              />
-              {studentSuggestions.length > 0 && (
-                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 9, zIndex: 20, maxHeight: 180, overflowY: 'auto', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
-                  {studentSuggestions.map(s => (
-                    <div key={s.adm_no} onClick={() => { setSelectedStudent(s); setStudentQuery(s.name); }} style={{ padding: '9px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', fontSize: 13 }}>
-                      <b>{s.name}</b> <span style={{ color: '#64748b' }}>(Adm: {s.adm_no})</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+              <select value={formClass} onChange={e => { setFormClass(e.target.value); setSelectedStudent(null); setStudentQuery(''); }} style={{ padding: 9, borderRadius: 9, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#475569', fontSize: 12.5 }}>
+                <option value="">-- All Classes (Optional Filter) --</option>
+                {classList.map(c => <option key={c} value={c}>Filter Class: {c}</option>)}
+              </select>
+            </>
+          ) : (
+            <select value={formClass} onChange={e => { setFormClass(e.target.value); setSelectedStudent(null); setStudentQuery(''); }} required style={{ padding: 10, borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13 }}>
+              <option value="">-- Select Class --</option>
+              {classList.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
