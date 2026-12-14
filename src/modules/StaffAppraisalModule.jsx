@@ -11,27 +11,27 @@ const BONUS_SUB = 'AL6';
 const BONUS_CAP = 10;
 
 const RAW_DOMAINS = [
-  { code: 'D1', name: 'Teaching, Learning & Learner Achievement', weight: 25, color: '#2563eb', subs: [
-    ['T1', 'Curriculum & Lesson Planning', 4], ['T2', 'Subject Knowledge & Academic Preparation', 4], ['T3', 'Pedagogical Practice & Classroom Teaching', 5],
-    ['T4', 'Learner Engagement & Classroom Environment', 4], ['T5', 'Assessment, Feedback & Remediation (CCE)', 4], ['T6', 'Learner Progress & Achievement', 4]] },
-  { code: 'D2', name: 'Student Mentoring, Wellbeing & Holistic Development', weight: 15, color: '#7c3aed', subs: [
-    ['M1', 'Knowing & Understanding Students', 3], ['M2', 'Mentor–Student Relationship & Engagement', 3], ['M3', 'Holistic Student Development', 3],
-    ['M4', 'Wellbeing, Care & Early Identification', 2], ['M5', 'Guidance, Intervention & Follow-up', 2], ['M6', 'Documentation, Reflection & Impact', 2]] },
-  { code: 'D3', name: 'Campus Engagement & Institutional Responsibilities', weight: 15, color: '#d97706', subs: [
-    ['C1', 'Weekly Duties', 3], ['C2', 'Preparation / Dars Monitoring', 3], ['C3', 'Special Task / In-Charge Responsibility', 3],
-    ['C4', 'Programmes & Institutional Activities', 2], ['C5', 'Coordination & Collective Responsibility', 2], ['C6', 'Initiative & Improvement', 2]] },
-  { code: 'D4', name: 'Collaboration, Communication & Campus Community', weight: 10, color: '#0d9488', subs: [
-    ['CO1', 'Collegial Collaboration & Teamwork', 2], ['CO2', 'Communication & Information Sharing', 2], ['CO3', 'Professional Relationships & Campus Conduct', 2],
-    ['CO4', 'Conflict Management & Constructive Interaction', 2], ['CO5', 'Institutional Community & Collective Culture', 2]] },
-  { code: 'D5', name: 'Personal & Professional Development, TPD & Research', weight: 10, color: '#db2777', subs: [
-    ['PD1', 'Participation & Engagement in DH TPD', 2], ['PD2', 'Response to TPD & Application of Learning', 2], ['PD3', 'Continuous Personal & Professional Learning', 2],
-    ['PD4', 'Research, Writing & Knowledge Contribution', 2], ['PD5', 'Reflection, Innovation & Professional Growth', 2]] },
-  { code: 'D6', name: 'Professionalism, Reliability & Institutional Responsibility', weight: 15, color: '#16a34a', subs: [
-    ['PR1', 'Attendance, Presence & Time Management', 3], ['PR2', 'Punctuality & Timeliness of Duties', 3], ['PR3', 'Dress Code & Institutional Standards', 2],
-    ['PR4', 'Code of Conduct & Professional Ethics', 3], ['PR5', 'HR & Institutional Procedure Compliance', 2], ['PR6', 'Reliability, Accountability & Responsibility', 2]] },
-  { code: 'D7', name: 'Academic Leadership, Governance & Institutional Contribution', weight: 10, color: '#4f46e5', subs: [
-    ['AL1', 'Academic Committee & Governance Participation', 2], ['AL2', 'Curriculum Development & Academic Planning', 2], ['AL3', 'Academic Decision-Making & Policy Contribution', 2],
-    ['AL4', 'Academic Leadership & Institutional Initiatives', 2], ['AL5', 'Special Academic Contribution', 2], ['AL6', 'Bonus Points & Special Achievements', 2]] }
+  { code: 'D1', name: 'Teaching, Learning & Learner Achievement', weight: 50, color: '#2563eb', subs: [
+    ['T1', 'Curriculum & Lesson Planning', 8], ['T2', 'Subject Knowledge & Academic Preparation', 8], ['T3', 'Pedagogical Practice & Classroom Teaching', 10],
+    ['T4', 'Learner Engagement & Classroom Environment', 8], ['T5', 'Assessment, Feedback & Remediation (CCE)', 8], ['T6', 'Learner Progress & Achievement', 8]] },
+  { code: 'D2', name: 'Student Mentoring, Wellbeing & Holistic Development', weight: 30, color: '#7c3aed', subs: [
+    ['M1', 'Knowing & Understanding Students', 6], ['M2', 'Mentor–Student Relationship & Engagement', 6], ['M3', 'Holistic Student Development', 6],
+    ['M4', 'Wellbeing, Care & Early Identification', 4], ['M5', 'Guidance, Intervention & Follow-up', 4], ['M6', 'Documentation, Reflection & Impact', 4]] },
+  { code: 'D3', name: 'Campus Engagement & Institutional Responsibilities', weight: 30, color: '#d97706', subs: [
+    ['C1', 'Weekly Duties', 6], ['C2', 'Preparation / Dars Monitoring', 6], ['C3', 'Special Task / In-Charge Responsibility', 6],
+    ['C4', 'Programmes & Institutional Activities', 4], ['C5', 'Coordination & Collective Responsibility', 4], ['C6', 'Initiative & Improvement', 4]] },
+  { code: 'D4', name: 'Collaboration, Communication & Campus Community', weight: 20, color: '#0d9488', subs: [
+    ['CO1', 'Collegial Collaboration & Teamwork', 4], ['CO2', 'Communication & Information Sharing', 4], ['CO3', 'Professional Relationships & Campus Conduct', 4],
+    ['CO4', 'Conflict Management & Constructive Interaction', 4], ['CO5', 'Institutional Community & Collective Culture', 4]] },
+  { code: 'D5', name: 'Personal & Professional Development, TPD & Research', weight: 20, color: '#db2777', subs: [
+    ['PD1', 'Participation & Engagement in DH TPD', 4], ['PD2', 'Response to TPD & Application of Learning', 4], ['PD3', 'Continuous Personal & Professional Learning', 4],
+    ['PD4', 'Research, Writing & Knowledge Contribution', 4], ['PD5', 'Reflection, Innovation & Professional Growth', 4]] },
+  { code: 'D6', name: 'Professionalism, Reliability & Institutional Responsibility', weight: 30, color: '#16a34a', subs: [
+    ['PR1', 'Attendance, Presence & Time Management', 6], ['PR2', 'Punctuality & Timeliness of Duties', 6], ['PR3', 'Dress Code & Institutional Standards', 4],
+    ['PR4', 'Code of Conduct & Professional Ethics', 6], ['PR5', 'HR & Institutional Procedure Compliance', 4], ['PR6', 'Reliability, Accountability & Responsibility', 4]] },
+  { code: 'D7', name: 'Academic Leadership, Governance & Institutional Contribution', weight: 20, color: '#4f46e5', subs: [
+    ['AL1', 'Academic Committee & Governance Participation', 4], ['AL2', 'Curriculum Development & Academic Planning', 4], ['AL3', 'Academic Decision-Making & Policy Contribution', 4],
+    ['AL4', 'Academic Leadership & Institutional Initiatives', 4], ['AL5', 'Special Academic Contribution', 4], ['AL6', 'Bonus Points & Special Achievements', 4]] }
 ];
 
 const DOMAINS = RAW_DOMAINS.map(d => ({ ...d, subs: d.subs.map(([code, name, weight]) => ({ code, name, weight, domain: d.code, color: d.color })) }));
@@ -121,7 +121,9 @@ function computeScores(ratings, work) {
     else { const sc = Math.min(dMax, dEarn); per[d.code] = { na: false, score: sc, max: dMax }; sum += sc; max += dMax; }
   });
   const baseScore = max ? (sum / max) * 100 : 0;
-  return { subs, per, total: Math.min(100, baseScore + totalExtraPoints), baseScore, totalExtraPoints };
+  const rawTotal = max ? Math.min(max, sum + totalExtraPoints) : 0;
+  const finalTotal = max ? Math.min(100, (rawTotal / max) * 100) : 0;
+  return { subs, per, total: finalTotal, baseScore, totalExtraPoints, rawSum: sum, rawMax: max, rawTotal };
 }
 
 export default function StaffAppraisalModule({ onBack, user }) {
@@ -479,7 +481,7 @@ export default function StaffAppraisalModule({ onBack, user }) {
           </button>
           <div>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#0f172a' }}>Staff Appraisal System</h2>
-            <div style={{ fontSize: 11, color: '#64748b' }}>Cycle {CYCLE} • 7 Policy Domains (100 Marks) • {user?.name}</div>
+            <div style={{ fontSize: 11, color: '#64748b' }}>Cycle {CYCLE} • 7 Policy Domains (200 Marks → 100) • {user?.name}</div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
