@@ -154,7 +154,7 @@ export default function StaffAppraisalModule({ onBack, user }) {
   const [workSearch, setWorkSearch] = useState('');
   const [workStatusF, setWorkStatusF] = useState('all');
   const [showAddWork, setShowAddWork] = useState(false);
-  const [newWork, setNewWork] = useState({ title: '', staff_id: 'ALL', sub_code: 'T5', marks: 2, due_date: lastDayOf(todayStr().slice(0, 7)), late_pct: 50, month: todayStr().slice(0, 7) });
+  const [newWork, setNewWork] = useState({ title: '', staff_id: 'ALL', sub_code: 'T5', marks: 10, due_date: lastDayOf(todayStr().slice(0, 7)), late_pct: 50, month: todayStr().slice(0, 7) });
   const [syncingExams, setSyncingExams] = useState(false);
 
   // Bonus tab state
