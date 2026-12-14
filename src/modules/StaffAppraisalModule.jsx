@@ -153,8 +153,15 @@ export default function StaffAppraisalModule({ onBack, user }) {
   const [workKind, setWorkKind] = useState('cce');
   const [workSearch, setWorkSearch] = useState('');
   const [workStatusF, setWorkStatusF] = useState('all');
+  const [workMonthF, setWorkMonthF] = useState(todayStr().slice(0, 7));
+  const [expandedStaff, setExpandedStaff] = useState({});
+  const [scheduleMap, setScheduleMap] = useState({});
+  const [dismissedNotifs, setDismissedNotifs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('appraisal_dismissed_notifs') || '{}'); } catch { return {}; }
+  });
+  const autoIssuedRef = useRef(false);
   const [showAddWork, setShowAddWork] = useState(false);
-  const [newWork, setNewWork] = useState({ title: '', staff_id: 'ALL', sub_code: 'T5', marks: 10, due_date: lastDayOf(todayStr().slice(0, 7)), late_pct: 50, month: todayStr().slice(0, 7) });
+  const [newWork, setNewWork] = useState({ title: '', staff_id: 'ALL', sub_code: 'T5', marks: 10, start_date: todayStr().slice(0, 7) + '-01', due_date: lastDayOf(todayStr().slice(0, 7)), late_pct: 50, month: todayStr().slice(0, 7) });
   const [syncingExams, setSyncingExams] = useState(false);
 
   // Bonus tab state
@@ -189,6 +196,71 @@ export default function StaffAppraisalModule({ onBack, user }) {
   }, []);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  // Load saved Start/Last date schedules from app_settings
+  useEffect(() => {
+    supabase.from('app_settings').select('key, value').like('key', `appraisal_schedule_${CYCLE}_%`).then(({ data }) => {
+      const map = {};
+      (data || []).forEach(r => { try { map[r.key] = JSON.parse(r.value); } catch {} });
+      setScheduleMap(map);
+    });
+  }, [workItems.length]);
+
+  // Auto-Issue CCE Works for current month if not yet issued
+  useEffect(() => {
+    if (!canManage || loading || autoIssuedRef.current || !subAssignments.length || !staffList.length) return;
+    const curMonth = todayStr().slice(0, 7);
+    const hasCceThisMonth = workItems.some(w => w.kind === 'cce' && (w.month === curMonth || (w.due_date || '').startsWith(curMonth)));
+    if (hasCceThisMonth) { autoIssuedRef.current = true; return; }
+    autoIssuedRef.current = true;
+    const due = lastDayOf(curMonth);
+    const rows = [];
+    const seen = new Set();
+    subAssignments.forEach(sa => {
+      const sid = String(sa.staff_id || sa.teacher_id || '').trim() ||
+        staffList.find(st => st.name.toLowerCase() === String(sa.teacher_name || '').trim().toLowerCase())?.id;
+      const subName = String(sa.subject || sa.subject_name || '').trim();
+      const clsName = String(sa.class_name || '').trim();
+      if (!sid || !subName || seen.has(`${sid}|${clsName}|${subName}`)) return;
+      seen.add(`${sid}|${clsName}|${subName}`);
+      rows.push({
+        cycle: CYCLE, kind: 'cce', staff_id: sid,
+        title: `CCE – ${subName} (${clsName}) – ${curMonth}`,
+        subject_name: subName, class_name: clsName, month: curMonth,
+        domain_code: 'D1', sub_code: 'T5', marks: 10, late_pct: 50,
+        due_date: due, status: 'Pending', created_by: myStaffId || 'AUTO'
+      });
+    });
+    if (rows.length) {
+      supabase.from('appraisal_work_items').insert(rows).then(({ error }) => {
+        if (!error) { setMsg(`Auto-issued ${rows.length} CCE works for ${curMonth}!`); loadAll(); }
+      });
+    }
+  }, [canManage, loading, subAssignments, staffList, workItems, myStaffId, loadAll]);
+
+  // Bulk Update Start Date & Last Date for a month
+  async function updateMonthDates() {
+    const month = newWork.month || workMonthF === 'all' ? todayStr().slice(0, 7) : workMonthF;
+    const start = newWork.start_date || (month + '-01');
+    const due = newWork.due_date || lastDayOf(month);
+    const schedKey = `appraisal_schedule_${CYCLE}_${workKind}_${month}`;
+    await supabase.from('app_settings').upsert({ key: schedKey, value: JSON.stringify({ start_date: start, due_date: due }) }, { onConflict: 'key' });
+    setScheduleMap(prev => ({ ...prev, [schedKey]: { start_date: start, due_date: due } }));
+    const { error } = await supabase
+      .from('appraisal_work_items')
+      .update({ due_date: due })
+      .eq('cycle', CYCLE)
+      .eq('kind', workKind)
+      .eq('month', month);
+    if (error) setMsg('Error updating dates: ' + error.message);
+    else { setMsg(`Updated Start (${fmtDate(start)}) & Last Date (${fmtDate(due)}) for all ${KINDS[workKind].label} in ${month}!`); loadAll(); }
+  }
+
+  function dismissNotif(key) {
+    const next = { ...dismissedNotifs, [key]: true };
+    setDismissedNotifs(next);
+    try { localStorage.setItem('appraisal_dismissed_notifs', JSON.stringify(next)); } catch {}
+  }
 
   
   async function handleStaffPhotoUpload(staffId, file) {
@@ -638,8 +710,40 @@ export default function StaffAppraisalModule({ onBack, user }) {
           )}
 
           {/* 3. WORK & CCE TAB */}
-          {tab === 'work' && (
+          {tab === 'work' && (() => {
+            const curM = todayStr().slice(0, 7);
+            const allMonths = Array.from(new Set([curM, ...workItems.map(w => w.month || (w.due_date || '').slice(0, 7)).filter(Boolean)])).sort().reverse();
+            const monthWorks = workMonthF === 'all' ? visibleWorks : visibleWorks.filter(w => (w.month || (w.due_date || '').slice(0, 7)) === workMonthF);
+            const groupedMap = {};
+            monthWorks.forEach(w => {
+              const sid = String(w.staff_id);
+              if (!groupedMap[sid]) groupedMap[sid] = [];
+              groupedMap[sid].push(w);
+            });
+            const groupedEntries = Object.entries(groupedMap).sort((a, b) => (staffMap[a[0]]?.name || a[0]).localeCompare(staffMap[b[0]]?.name || b[0]));
+            const activeSched = scheduleMap[`appraisal_schedule_${CYCLE}_${workKind}_${workMonthF === 'all' ? curM : workMonthF}`];
+            const notifs = canManage ? [
+              { id: `cce_date_${curM}`, label: `CCE Date Fixing (${curM})`, done: Boolean(scheduleMap[`appraisal_schedule_${CYCLE}_cce_${curM}`]), kind: 'cce' },
+              { id: `midterm_${curM}`, label: `Midterm Exam Fixing (${curM})`, done: workItems.some(w => w.kind === 'midterm' && w.month === curM), kind: 'midterm' },
+              { id: `lesson_${curM}`, label: `Lesson Plan Issuing (${curM})`, done: workItems.some(w => w.kind === 'lesson' && w.month === curM), kind: 'lesson' }
+            ].filter(n => !n.done && !dismissedNotifs[n.id]) : [];
+
+            return (
             <div style={{ background: '#fff', padding: 16, borderRadius: 14, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {notifs.length > 0 && (
+                <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#92400e' }}>🔔 Monthly Admin Tasks ({curM})</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {notifs.map(n => (
+                      <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#fff', border: '1px solid #fde68a', padding: '4px 8px', borderRadius: 8, fontSize: 11.5 }}>
+                        <span style={{ fontWeight: 600, color: '#78350f' }}>{n.label}</span>
+                        <button onClick={() => { setWorkKind(n.kind); setNewWork(nw => ({ ...nw, sub_code: KINDS[n.kind].def, marks: ['cce','midterm'].includes(n.kind) ? 10 : 2, month: curM })); setShowAddWork(true); }} style={{ padding: '2px 7px', borderRadius: 5, border: 'none', background: '#2563eb', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>Set Now</button>
+                        <button onClick={() => dismissNotif(n.id)} title="Dismiss" style={{ border: 'none', background: 'transparent', color: '#9ca3af', cursor: 'pointer', fontWeight: 700 }}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {Object.entries(KINDS).map(([k, v]) => (
@@ -667,6 +771,10 @@ export default function StaffAppraisalModule({ onBack, user }) {
                 <select value={workStatusF} onChange={e => setWorkStatusF(e.target.value)} style={{ padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12 }}>
                   <option value="all">All Status</option><option>Pending</option><option>Submitted</option><option>Completed</option>
                 </select>
+                <select value={workMonthF} onChange={e => setWorkMonthF(e.target.value)} style={{ padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12, fontWeight: 600 }}>
+                  <option value="all">All Months</option>
+                  {allMonths.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
               </div>
 
               {showAddWork && (
@@ -689,64 +797,103 @@ export default function StaffAppraisalModule({ onBack, user }) {
                       {SUBS.map(s => <option key={s.code} value={s.code}>{s.code} – {s.name}</option>)}
                     </select>
                     <input type="number" step="0.5" value={newWork.marks} onChange={e => setNewWork({ ...newWork, marks: e.target.value })} placeholder="Points" style={{ padding: 8, borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12 }} />
-                    <input type="date" value={newWork.due_date} onChange={e => setNewWork({ ...newWork, due_date: e.target.value })} style={{ padding: 8, borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12 }} />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <label style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>Start Date</label>
+                      <input type="date" value={newWork.start_date || ''} onChange={e => setNewWork({ ...newWork, start_date: e.target.value })} style={{ padding: 7, borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12 }} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <label style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>Last Date (Deadline)</label>
+                      <input type="date" value={newWork.due_date} onChange={e => setNewWork({ ...newWork, due_date: e.target.value })} style={{ padding: 7, borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12 }} />
+                    </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="submit" style={{ padding: '7px 14px', borderRadius: 7, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>Assign Work</button>
+                    <button type="button" onClick={updateMonthDates} style={{ padding: '7px 14px', borderRadius: 7, border: 'none', background: '#0284c7', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>Update Dates for Month</button>
                     <button type="button" onClick={() => setShowAddWork(false)} style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Cancel</button>
                   </div>
                 </form>
               )}
 
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                  <thead>
-                    <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-                      {canManage && <th style={{ padding: 8, textAlign: 'left' }}>Staff</th>}
-                      <th style={{ padding: 8, textAlign: 'left' }}>Work</th>
-                      <th style={{ padding: 8 }}>Sub</th>
-                      <th style={{ padding: 8 }}>Deadline</th>
-                      <th style={{ padding: 8 }}>Points</th>
-                      <th style={{ padding: 8 }}>Status</th>
-                      <th style={{ padding: 8 }}>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleWorks.map(w => (
-                      <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        {canManage && <td style={{ padding: 8, fontWeight: 600 }}>{staffMap[w.staff_id]?.name || w.staff_id}</td>}
-                        <td style={{ padding: 8 }}>
-                          <b>{w.title}</b>
-                          {w.submission_note && <div style={{ fontSize: 11, color: '#0d9488' }}>{w.submission_note}</div>}
-                        </td>
-                        <td style={{ padding: 8, textAlign: 'center' }}><span style={{ background: SUB[w.sub_code]?.color || '#64748b', color: '#fff', padding: '2px 7px', borderRadius: 99, fontSize: 10.5, fontWeight: 700 }}>{w.sub_code}</span></td>
-                        <td style={{ padding: 8, textAlign: 'center' }}>{fmtDate(w.due_date)}</td>
-                        <td style={{ padding: 8, textAlign: 'center', fontWeight: 700 }}>{w.status === 'Completed' ? `${w.awarded ?? w.marks}/${w.marks}` : w.marks}</td>
-                        <td style={{ padding: 8, textAlign: 'center', fontWeight: 700, color: w.status === 'Completed' ? '#16a34a' : w.status === 'Submitted' ? '#7c3aed' : '#d97706' }}>{w.status}</td>
-                        <td style={{ padding: 8, textAlign: 'center' }}>
-                          <div style={{ display: 'flex', gap: 5, justifyContent: 'center' }}>
-                            {String(w.staff_id) === myStaffId && w.status === 'Pending' && (
-                              <button onClick={() => updateWorkStatus(w, 'Submitted', { submitted_on: today })} style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#2563eb', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Submit</button>
-                            )}
-                            {canManage && w.status !== 'Completed' && (
-                              <button onClick={() => {
-                                const isLate = Boolean(w.due_date && (w.submitted_on || today) > w.due_date);
-                                const pts = isLate ? Math.round((Number(w.marks) * Number(w.late_pct ?? 50) / 100) * 100) / 100 : Number(w.marks);
-                                updateWorkStatus(w, 'Completed', { awarded: pts, submitted_on: w.submitted_on || today });
-                              }} style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#16a34a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Approve</button>
-                            )}
-                            {canManage && (
-                              <button onClick={async () => { if (window.confirm('Delete work?')) { await supabase.from('appraisal_work_items').delete().eq('id', w.id); loadAll(); } }} style={{ padding: 4, borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
-                            )}
+              {activeSched && (
+                <div style={{ fontSize: 11.5, color: '#0369a1', background: '#f0f9ff', padding: '6px 10px', borderRadius: 8, border: '1px solid #bae6fd', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <span>📅 <b>Schedule ({workMonthF === 'all' ? curM : workMonthF}):</b> Start: {fmtDate(activeSched.start_date)} • Last Date: {fmtDate(activeSched.due_date)}</span>
+                  {canManage && <button onClick={() => { setNewWork(nw => ({ ...nw, start_date: activeSched.start_date, due_date: activeSched.due_date, month: workMonthF === 'all' ? curM : workMonthF })); setShowAddWork(true); }} style={{ border: 'none', background: '#0284c7', color: '#fff', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Change Dates</button>}
+                </div>
+              )}
+              {groupedEntries.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: 24, color: '#64748b', fontSize: 13 }}>No works found for this filter.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {groupedEntries.map(([sid, items]) => {
+                    const doneCnt = items.filter(x => x.status === 'Completed').length;
+                    const isOpen = Boolean(expandedStaff[sid]) || !canManage;
+                    const stName = staffMap[sid]?.name || sid;
+                    return (
+                      <div key={sid} style={{ border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden' }}>
+                        <div onClick={() => setExpandedStaff(prev => ({ ...prev, [sid]: !prev[sid] }))} style={{ background: '#f8fafc', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', userSelect: 'none' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 12, color: '#64748b' }}>{isOpen ? '▼' : '▶'}</span>
+                            <b style={{ fontSize: 13, color: '#0f172a' }}>{stName}</b>
+                            <span style={{ fontSize: 11, color: '#64748b' }}>({items.length} works)</span>
                           </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 9px', borderRadius: 99, background: doneCnt === items.length ? '#dcfce7' : '#fef3c7', color: doneCnt === items.length ? '#15803d' : '#b45309' }}>
+                            {doneCnt}/{items.length} Done
+                          </span>
+                        </div>
+                        {isOpen && (
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                              <thead>
+                                <tr style={{ background: '#fff', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                                  <th style={{ padding: 7, textAlign: 'left' }}>Work</th>
+                                  <th style={{ padding: 7 }}>Sub</th>
+                                  <th style={{ padding: 7 }}>Deadline</th>
+                                  <th style={{ padding: 7 }}>Points</th>
+                                  <th style={{ padding: 7 }}>Status</th>
+                                  <th style={{ padding: 7 }}>Action</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {items.map(w => (
+                                  <tr key={w.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    <td style={{ padding: 7 }}>
+                                      <b>{w.title}</b>
+                                      {w.submission_note && <div style={{ fontSize: 11, color: '#0d9488' }}>{w.submission_note}</div>}
+                                    </td>
+                                    <td style={{ padding: 7, textAlign: 'center' }}><span style={{ background: SUB[w.sub_code]?.color || '#64748b', color: '#fff', padding: '2px 7px', borderRadius: 99, fontSize: 10.5, fontWeight: 700 }}>{w.sub_code}</span></td>
+                                    <td style={{ padding: 7, textAlign: 'center' }}>{fmtDate(w.due_date)}</td>
+                                    <td style={{ padding: 7, textAlign: 'center', fontWeight: 700 }}>{w.status === 'Completed' ? `${w.awarded ?? w.marks}/${w.marks}` : w.marks}</td>
+                                    <td style={{ padding: 7, textAlign: 'center', fontWeight: 700, color: w.status === 'Completed' ? '#16a34a' : w.status === 'Submitted' ? '#7c3aed' : '#d97706' }}>{w.status}</td>
+                                    <td style={{ padding: 7, textAlign: 'center' }}>
+                                      <div style={{ display: 'flex', gap: 5, justifyContent: 'center' }}>
+                                        {String(w.staff_id) === myStaffId && w.status === 'Pending' && (
+                                          <button onClick={() => updateWorkStatus(w, 'Submitted', { submitted_on: today })} style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#2563eb', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Submit</button>
+                                        )}
+                                        {canManage && w.status !== 'Completed' && (
+                                          <button onClick={() => {
+                                            const isLate = Boolean(w.due_date && (w.submitted_on || today) > w.due_date);
+                                            const pts = isLate ? Math.round((Number(w.marks) * Number(w.late_pct ?? 50) / 100) * 100) / 100 : Number(w.marks);
+                                            updateWorkStatus(w, 'Completed', { awarded: pts, submitted_on: w.submitted_on || today });
+                                          }} style={{ padding: '4px 8px', borderRadius: 6, border: 'none', background: '#16a34a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Approve</button>
+                                        )}
+                                        {canManage && (
+                                          <button onClick={async () => { if (window.confirm('Delete work?')) { await supabase.from('appraisal_work_items').delete().eq('id', w.id); loadAll(); } }} style={{ padding: 4, borderRadius: 6, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
+          );})()}
 
           {/* 4. BONUS POINTS TAB */}
           {tab === 'bonus' && (

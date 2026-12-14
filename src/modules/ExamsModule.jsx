@@ -376,7 +376,37 @@ export default function ExamsModule({ onBack, user }) {
       const mergedMap = new Map(prevCached.map(r => [String(r.adm_no), r]));
       rows.forEach(r => mergedMap.set(String(r.adm_no), { ...(mergedMap.get(String(r.adm_no)) || {}), ...r }));
       writeCache(mkKey, Array.from(mergedMap.values()));
-      setLoading(false);
+      if (!error) {
+      try {
+        const apprKind = examMode === 'midterm' ? 'midterm' : (examMode === 'w1_w4' ? 'cce' : null);
+        if (apprKind && selectedClass && subject) {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const { data: pendingItems } = await supabase
+            .from('appraisal_work_items')
+            .select('id, marks, late_pct, due_date, subject_name')
+            .eq('cycle', '2026-2027')
+            .eq('kind', apprKind)
+            .eq('class_name', selectedClass)
+            .neq('status', 'Completed');
+          const normSub = String(subject).trim().toLowerCase();
+          const matched = (pendingItems || []).filter(w => {
+            const ws = String(w.subject_name || '').trim().toLowerCase();
+            return ws === normSub || ws.includes(normSub) || normSub.includes(ws);
+          });
+          for (const w of matched) {
+            const isLate = Boolean(w.due_date && todayIso > w.due_date);
+            const pts = isLate ? Math.round((Number(w.marks) * Number(w.late_pct ?? 50) / 100) * 100) / 100 : Number(w.marks);
+            await supabase.from('appraisal_work_items').update({
+              status: 'Completed',
+              awarded: pts,
+              submitted_on: todayIso,
+              submission_note: 'Auto-approved from Exams Module'
+            }).eq('id', w.id);
+          }
+        }
+      } catch (e) { console.warn('Appraisal auto-approve skipped:', e); }
+    }
+    setLoading(false);
       return setMsg('📴 ഓഫ്‌ലൈനിൽ സേവ് ചെയ്തു! നെറ്റ് വരുമ്പോൾ ഓട്ടോമാറ്റിക്കായി സിങ്ക് ആകും.');
     }
     setLoading(false);
