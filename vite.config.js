@@ -10,27 +10,21 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'logo.jpg', 'icons.svg'],
       manifest: {
+        id: '/',
         name: 'NHIA Campus ERP',
         short_name: 'NHIA ERP',
-        description: 'Noorul Hidaya Islamic Academy Campus ERP',
-        theme_color: '#2e44d2',
-        background_color: '#f8fafc',
+        description: 'Noorul Hidaya Islamic Academy Campus Management ERP',
+        start_url: '/',
+        scope: '/',
         display: 'standalone',
         orientation: 'portrait',
-        start_url: '/',
+        background_color: '#ffffff',
+        theme_color: '#2563eb',
+        categories: ['education', 'productivity'],
         icons: [
-          {
-            src: '/logo.jpg',
-            sizes: '192x192',
-            type: 'image/jpeg',
-            purpose: 'any maskable'
-          },
-          {
-            src: '/logo.jpg',
-            sizes: '512x512',
-            type: 'image/jpeg',
-            purpose: 'any maskable'
-          }
+          { src: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       },
       workbox: {
