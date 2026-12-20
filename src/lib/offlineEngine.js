@@ -189,14 +189,15 @@ export async function offlineSupabaseFetch(input, init = {}) {
       return makeEmptyResponse(method, accept);
     }
 
-    if ((freshCacheUntil.get(keyUrl) || 0) > Date.now()) {
-      const cached = await readApiCache(req, method);
-      if (cached) {
+    // Instant Cache-First (Stale-While-Revalidate): return cached data in 0ms & refresh in background
+    const cachedFast = await readApiCache(req, method);
+    if (cachedFast) {
+      if ((freshCacheUntil.get(keyUrl) || 0) <= Date.now()) {
         fetchWithTimeout(input, init, 8000)
           .then(res => writeApiCache(req, keyUrl, method, res))
           .catch(() => {});
-        return cached;
       }
+      return cachedFast;
     }
 
     try {
